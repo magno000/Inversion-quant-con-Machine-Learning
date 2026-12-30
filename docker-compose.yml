@@ -1,0 +1,18 @@
+services:
+  quant:
+    build: .
+    image: inversion-quant-con-machine-learning
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: 3000
+      HOST: 0.0.0.0
+      DATABASE_PATH: /app/data/quant.db
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - quant-data:/app/data
+
+volumes:
+  quant-data:
