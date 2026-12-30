@@ -1,0 +1,55 @@
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*
+*secret*
+*token*
+
+# Dependencias y cachés
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+.cache/
+.bun-cache/
+.vite/
+
+# Builds
+dist/
+client/dist/
+dist-server/
+build/
+coverage/
+*.tsbuildinfo
+
+# Datos locales y bases de datos
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Logs y temporales
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+tmp/
+temp/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
