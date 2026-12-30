@@ -1,0 +1,264 @@
+// Cliente HTTP propio para la API standalone.
+// El servidor expone POST /api/actions/:action con cuerpo { args }.
+
+export type RefreshStatus = {
+  state: "idle" | "running" | "ok" | "partial" | "error";
+  lastAttemptAt: string | null;
+  lastUpdatedAt: string | null;
+  error: string | null;
+  items: Record<
+    string,
+    { ok: boolean; error: string | null; updatedAt: string | null }
+  >;
+};
+
+export type Instrument = {
+  id: number;
+  symbol: string;
+  label: string;
+  grp: string;
+  quote: {
+    name: string;
+    price: number | null;
+    currency: string | null;
+    changePercent: number | null;
+    asOf: string | null;
+    fetchedAt: string;
+    history: { date: string; close: number }[];
+  } | null;
+};
+
+export type Strategy = {
+  id: number;
+  name: string;
+  rule: string;
+  tickers: string[];
+  lookbackWeeks: number;
+  topN: number;
+  rebalanceWeeks: number;
+  costBps: number;
+  cashSymbol: string;
+  targetVolPct: number;
+  hypothesis: string;
+  status: string;
+  updatedAt: string;
+};
+
+export type BacktestRun = {
+  id: number;
+  strategyId: number | null;
+  name: string;
+  params: Record<string, unknown>;
+  metrics: Record<string, unknown>;
+  curve: Record<string, unknown>[];
+  weights: Record<string, unknown>[];
+  createdAt: string;
+};
+
+export type Experiment = {
+  id: number;
+  title: string;
+  hypothesis: string;
+  mechanism: string;
+  dataNeeded: string;
+  validation: Record<string, boolean>;
+  status: string;
+  resultNotes: string;
+  decision: string;
+  sourceUrl: string;
+  updatedAt: string;
+};
+
+export type Model = {
+  id: number;
+  name: string;
+  family: string;
+  target: string;
+  features: string;
+  validation: string;
+  status: string;
+  notes: string;
+  updatedAt: string;
+};
+
+export type State = {
+  instruments: Instrument[];
+  status: RefreshStatus;
+  strategies: Strategy[];
+  runs: BacktestRun[];
+  experiments: Experiment[];
+  models: Model[];
+  reading: { bookKey: string; status: string; notes: string }[];
+  riskScenarios: {
+    id: number;
+    name: string;
+    shocks: Record<string, number>;
+    notes: string;
+    createdAt: string;
+  }[];
+};
+
+export type StrategyInput = {
+  name: string;
+  rule: "trend" | "momentum" | "mean_reversion" | "vol_target" | "risk_parity";
+  tickers: string[];
+  lookbackWeeks: number;
+  topN: number;
+  rebalanceWeeks: number;
+  costBps: number;
+  cashSymbol: string;
+  targetVolPct: number;
+  hypothesis: string;
+  status: "idea" | "en_prueba" | "validada" | "descartada" | "en_seguimiento";
+};
+
+export type ActionResponses = {
+  getState: State;
+  refreshPanel: { status: RefreshStatus };
+  populatePanel: { status: RefreshStatus };
+  addInstrument: { symbol: string; lookupError: string | null };
+  removeInstrument: { ok: boolean };
+  saveStrategy: { id: number };
+  deleteStrategy: { ok: boolean };
+  runBacktest: {
+    runId: number | null;
+    metrics: Record<string, unknown>;
+    curve: Record<string, unknown>[];
+    weights: Record<string, unknown>[];
+    warnings: string[];
+  };
+  deleteRun: { ok: boolean };
+  saveExperiment: { id: number };
+  deleteExperiment: { ok: boolean };
+  saveModel: { id: number };
+  deleteModel: { ok: boolean };
+  setReading: { ok: boolean };
+  saveRiskScenario: { id: number };
+  deleteRiskScenario: { ok: boolean };
+  generateHypothesis: {
+    title: string;
+    hypothesis: string;
+    mechanism: string;
+    dataNeeded: string;
+    validationPlan: string;
+    pitfalls: string;
+  };
+  critiqueExperiment: {
+    strengths: string;
+    leaks: string;
+    overfitting: string;
+    improvements: string;
+    verdict: string;
+  };
+  searchResearch: {
+    results: {
+      title: string;
+      url: string | null;
+      source: string | null;
+      snippet: string | null;
+    }[];
+  };
+};
+
+export type ApiResponse<_Api, K extends keyof ActionResponses> =
+  ActionResponses[K];
+
+const TOKEN_KEY = "quant_admin_token";
+
+async function call<K extends keyof ActionResponses>(
+  action: K,
+  args: unknown,
+  retryAfterPrompt = true,
+): Promise<ActionResponses[K]> {
+  const token = window.localStorage.getItem(TOKEN_KEY);
+  const res = await fetch(`/api/actions/${action}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { "x-admin-token": token } : {}),
+    },
+    body: JSON.stringify({ args }),
+  });
+  const payload = (await res.json().catch(() => null)) as
+    | { ok: true; data: ActionResponses[K] }
+    | { ok: false; error?: string }
+    | null;
+  if (res.status === 401 && retryAfterPrompt) {
+    const entered = window.prompt(
+      "Esta instalación protege las acciones de escritura. Introduce el ADMIN_TOKEN configurado en el servidor:",
+    );
+    if (entered) {
+      window.localStorage.setItem(TOKEN_KEY, entered);
+      return call(action, args, false);
+    }
+  }
+  if (!res.ok || !payload?.ok) {
+    throw new Error(
+      payload && !payload.ok && payload.error
+        ? payload.error
+        : `Error ${res.status} al llamar a ${action}`,
+    );
+  }
+  return payload.data;
+}
+
+export const api = {
+  getState: (args: Record<string, never>) => call("getState", args),
+  refreshPanel: (args: Record<string, never>) => call("refreshPanel", args),
+  populatePanel: (args: Record<string, never>) => call("populatePanel", args),
+  addInstrument: (args: { symbol: string; label: string; grp: string }) =>
+    call("addInstrument", args),
+  removeInstrument: (args: { id: number }) => call("removeInstrument", args),
+  saveStrategy: (args: { id: number | null } & StrategyInput) =>
+    call("saveStrategy", args),
+  deleteStrategy: (args: { id: number }) => call("deleteStrategy", args),
+  runBacktest: (
+    args: { strategyId: number | null; save: boolean } & StrategyInput,
+  ) => call("runBacktest", args),
+  deleteRun: (args: { id: number }) => call("deleteRun", args),
+  saveExperiment: (args: {
+    id: number | null;
+    title: string;
+    hypothesis: string;
+    mechanism: string;
+    dataNeeded: string;
+    validation: Record<string, boolean>;
+    status: "idea" | "en_curso" | "en_validacion" | "concluido" | "descartado";
+    resultNotes: string;
+    decision: string;
+    sourceUrl: string;
+  }) => call("saveExperiment", args),
+  deleteExperiment: (args: { id: number }) => call("deleteExperiment", args),
+  saveModel: (args: {
+    id: number | null;
+    name: string;
+    family: string;
+    target: string;
+    features: string;
+    validation: string;
+    status: "idea" | "prototipo" | "en_validacion" | "en_seguimiento" | "retirado";
+    notes: string;
+  }) => call("saveModel", args),
+  deleteModel: (args: { id: number }) => call("deleteModel", args),
+  setReading: (args: {
+    bookKey: string;
+    status: "pendiente" | "leyendo" | "leido" | "releyendo";
+    notes: string;
+  }) => call("setReading", args),
+  saveRiskScenario: (args: {
+    name: string;
+    shocks: Record<string, number>;
+    notes: string;
+  }) => call("saveRiskScenario", args),
+  deleteRiskScenario: (args: { id: number }) =>
+    call("deleteRiskScenario", args),
+  generateHypothesis: (args: { theme: string }) =>
+    call("generateHypothesis", args),
+  critiqueExperiment: (args: {
+    title: string;
+    hypothesis: string;
+    mechanism: string;
+    dataNeeded: string;
+  }) => call("critiqueExperiment", args),
+  searchResearch: (args: { query: string }) => call("searchResearch", args),
+};
