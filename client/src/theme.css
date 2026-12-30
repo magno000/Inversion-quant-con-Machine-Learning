@@ -1,0 +1,81 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #e9efec;
+  --surface: #f7faf8;
+  --surface2: #dde7e1;
+  --text: #10201c;
+  --dim: #55706a;
+  --border: #c3d2cb;
+  --accent: #0e7c6b;
+  --on-accent: #ffffff;
+  --amber: #b97a14;
+  --coral: #c74b36;
+  --radius: 14px;
+  --app-surface: var(--surface);
+  --app-surface-alt: var(--surface2);
+  --app-muted: var(--dim);
+  --app-border: var(--border);
+  --app-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1417;
+    --surface: #131e22;
+    --surface2: #1a292e;
+    --text: #e8eeee;
+    --dim: #93aca6;
+    --border: #26383d;
+    --accent: #2bb79b;
+    --on-accent: #04241d;
+    --amber: #e0a83e;
+    --coral: #e07a63;
+  }
+}
+
+body { font-family: var(--font-sans); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  input, select, textarea {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.45rem 0.65rem;
+    font-size: 14px;
+    width: 100%;
+  }
+  input:focus, select:focus, textarea:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  label { font-size: 12px; font-weight: 600; color: var(--dim); display: block; margin-bottom: 4px; }
+}
+
+.pt-safe { padding-top: env(safe-area-inset-top); }
