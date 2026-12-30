@@ -9,6 +9,7 @@ import {
 } from "./runtime.js";
 import { asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema.js";
+import { buildMacroSnapshot, loadMacro, macroBacktest, saveMacro } from "./macro.js";
 
 const PANEL_REFRESH = "panel";
 
@@ -718,6 +719,52 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
       };
     },
   }),
+
+  getMacro: defineAction({
+    description: "Devuelve la última lectura Macro Monitor guardada o null.",
+    request: z.object({}),
+    response: z.object({ snapshot: z.unknown().nullable() }),
+    async handler(ctx) { return { snapshot: await loadMacro(ctx) }; },
+  }),
+  refreshMacro: defineAction({
+    description: "Descarga FRED/CBOE/GDPNow y recalcula régimen HMM y asignación.",
+    request: z.object({}),
+    response: z.object({ snapshot: z.unknown() }),
+    async handler(ctx) {
+      const snapshot = await buildMacroSnapshot();
+      await saveMacro(ctx, snapshot);
+      ctx.invalidateQueries();
+      return { snapshot };
+    },
+  }),
+  runMacroBacktest: defineAction({
+    description: "Backtest mensual de la regla Macro Monitor con costes frente a SPY y 60/40.",
+    request: z.object({ costBps: z.number().min(0).max(200), save: z.boolean() }),
+    response: z.object({
+      runId: z.number().nullable(),
+      metrics: z.record(z.string(), z.unknown()),
+      curve: z.array(z.record(z.string(), z.unknown())),
+    }),
+    async handler(ctx, args) {
+      let snapshot = (await loadMacro(ctx)) as Awaited<ReturnType<typeof buildMacroSnapshot>> | null;
+      if (!snapshot) { snapshot = await buildMacroSnapshot(); await saveMacro(ctx, snapshot); }
+      const result = await macroBacktest(snapshot, args.costBps);
+      let runId: number | null = null;
+      if (args.save) {
+        const inserted = await ctx.db().insert(schema.backtestRuns).values({
+          strategyId: null, name: "Macro Monitor: regla de régimen",
+          paramsJson: JSON.stringify({ rule: "macro_regime", costBps: args.costBps }),
+          metricsJson: JSON.stringify(result.metrics),
+          curveJson: JSON.stringify(result.curve),
+          weightsJson: JSON.stringify(Object.entries(snapshot.allocation)
+            .map(([symbol, weightPct]) => ({ symbol, weightPct }))),
+        }).returning({ id: schema.backtestRuns.id });
+        runId = inserted[0]?.id ?? null;
+      }
+      ctx.invalidateQueries();
+      return { runId, metrics: result.metrics as Record<string, unknown>, curve: result.curve };
+    },
+  }),
 } satisfies ActionsModule;
 
 // ---------- Motor de backtest semanal ----------
@@ -733,6 +780,7 @@ type BtParams = {
   costBps: number;
   targetVol: number;
 };
+
 
 function mean(xs: number[]): number {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
@@ -908,5 +956,7 @@ function backtest(p: BtParams) {
     symbol: p.cash,
     weightPct: Math.round(Math.max(0, 1 - [...lastWeights.values()].reduce((a, b) => a + b, 0)) * 1000) / 10,
   });
-  return { metrics, curve, weights: weightsOut };
+  return { metrics, curve, weights: weightsOut 
+};
 }
+

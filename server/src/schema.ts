@@ -95,3 +95,16 @@ export const riskScenarios = sqliteTable("risk_scenarios", {
   notes: text("notes").notNull().default(""),
   createdAt: ts("created_at"),
 });
+
+export const macroSeries = sqliteTable("macro_series", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  seriesId: text("series_id").notNull().unique(),
+  readingJson: text("reading_json").notNull().default("{}"),
+  updatedAt: ts("updated_at"),
+});
+export const macroSnapshot = sqliteTable("macro_snapshot", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  key: text("key").notNull().unique(),
+  snapshotJson: text("snapshot_json").notNull().default("{}"),
+  updatedAt: ts("updated_at"),
+});

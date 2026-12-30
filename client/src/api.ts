@@ -112,6 +112,24 @@ export type StrategyInput = {
   status: "idea" | "en_prueba" | "validada" | "descartada" | "en_seguimiento";
 };
 
+export type MacroReading = {
+  id: string; label: string; block: string; sub: string; source: string;
+  kind: "replica" | "proxy"; transform: string; lagDays: number;
+  lastObservationDate: string | null; availableFrom: string | null;
+  fetchedAt: string; value: number | null; z: number | null; error: string | null;
+};
+export type MacroMonth = {
+  month: string; crecimiento: number | null; inflacion: number | null;
+  politica: number | null; liquidez: number | null; riesgo: number | null;
+  regime: string; regimeProb: number; probs: number[];
+};
+export type MacroSnapshot = {
+  fetchedAt: string; okSources: number; totalSources: number;
+  replicaCount: number; proxyCount: number; current: MacroMonth;
+  allocation: Record<string, number>; history: MacroMonth[];
+  readings: MacroReading[]; methodology: string;
+};
+
 export type ActionResponses = {
   getState: State;
   refreshPanel: { status: RefreshStatus };
@@ -149,6 +167,13 @@ export type ActionResponses = {
     overfitting: string;
     improvements: string;
     verdict: string;
+  };
+  getMacro: { snapshot: MacroSnapshot | null };
+  refreshMacro: { snapshot: MacroSnapshot };
+  runMacroBacktest: {
+    runId: number | null;
+    metrics: Record<string, unknown>;
+    curve: Record<string, unknown>[];
   };
   searchResearch: {
     results: {
@@ -261,4 +286,8 @@ export const api = {
     dataNeeded: string;
   }) => call("critiqueExperiment", args),
   searchResearch: (args: { query: string }) => call("searchResearch", args),
+  getMacro: (args: Record<string, never>) => call("getMacro", args),
+  refreshMacro: (args: Record<string, never>) => call("refreshMacro", args),
+  runMacroBacktest: (args: { costBps: number; save: boolean }) =>
+    call("runMacroBacktest", args),
 };

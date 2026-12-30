@@ -25,7 +25,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-const READ_ONLY = new Set(["getState"]);
+const READ_ONLY = new Set(["getState", "getMacro"]);
 const EXPENSIVE = new Set([
   "refreshPanel",
   "populatePanel",
@@ -34,6 +34,8 @@ const EXPENSIVE = new Set([
   "generateHypothesis",
   "critiqueExperiment",
   "searchResearch",
+  "refreshMacro",
+  "runMacroBacktest",
 ]);
 
 function tokenMatches(provided: string, expected: string): boolean {
@@ -59,6 +61,7 @@ app.get("/api/health", (_req, res) => {
     financeProvider: process.env.FINANCE_PROVIDER ?? "yahoo",
     aiConfigured: Boolean(process.env.AI_API_KEY && process.env.AI_MODEL),
     searchConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY),
+    fredKeyConfigured: Boolean(process.env.FRED_API_KEY),
     writeProtected: Boolean(process.env.ADMIN_TOKEN),
   });
 });
@@ -153,6 +156,8 @@ async function scheduleAutoRefresh(): Promise<void> {
       const stale = Date.now() - last > hours * 60 * 60 * 1000;
       const empty = state.instruments.every((i) => !i.quote);
       if (empty || stale) {
+        try { await Actions.refreshMacro.handler(ctx, {}); console.log("Macro Monitor actualizado"); }
+        catch (e) { console.error("Macro Monitor:", e instanceof Error ? e.message : e); }
         console.log("Actualizando panel de instrumentos…");
         const result = await Actions.refreshPanel.handler(ctx, {});
         console.log(

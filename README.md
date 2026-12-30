@@ -1,9 +1,10 @@
 # Inversión quant con Machine Learning e IA
 
-Aplicación web de estudio e investigación cuantitativa que combina dos usos:
+Aplicación web de estudio e investigación cuantitativa que combina tres usos:
 
 1. **Panel de seguimiento** de mercados, factores, sectores y activos macro/defensivos, con régimen proxy transparente, señales semanales auditables y gráficos.
-2. **Laboratorio quant** para guardar estrategias, ejecutar backtests semanales con costes y división fuera de muestra, llevar un diario de experimentos, registrar modelos de machine learning/IA, calcular riesgo/estrés/Kelly y seguir una bibliografía especializada.
+2. **Macro Monitor** con datos reales de FRED, CBOE y GDPNow (Fed de Atlanta): régimen macro HMM, compuestos, asignación derivada y backtest de la regla.
+3. **Laboratorio quant** para guardar estrategias, ejecutar backtests semanales con costes y división fuera de muestra, llevar un diario de experimentos, registrar modelos de machine learning/IA, calcular riesgo/estrés/Kelly y seguir una bibliografía especializada.
 
 > **Aviso importante:** esta herramienta es para estudio e investigación. No es asesoramiento financiero personalizado, no recomienda comprar ni vender ningún activo y no garantiza rentabilidades. La rentabilidad pasada, real o simulada, no garantiza resultados futuros.
 
@@ -19,6 +20,14 @@ Aplicación web de estudio e investigación cuantitativa que combina dos usos:
 - Señales por instrumento: tendencia, medias de 10 y 40 semanas, momentum de 13/26/52 semanas, volatilidad, RSI semanal y distancia al máximo de 52 semanas.
 - Actualización manual y automática configurable.
 - Si una descarga falla, se conserva la última lectura guardada y el error queda visible; no se inventan cotizaciones.
+
+### Macro Monitor
+
+- Pestaña con datos reales y actuales de **FRED** (descarga pública CSV o API oficial si defines `FRED_API_KEY`), **CBOE** (VIX, VIX3M, VVIX y SKEW) y **GDPNow de la Fed de Atlanta** (vía FRED).
+- Reconstrucción transparente de la metodología de la presentación *Macro Monitor*: la presentación no enumera sus 120 series ni los parámetros HMM, así que la feature usa 51 miembros en 5 compuestos (crecimiento, inflación, política, liquidez y riesgo) por sub-bloques, con z robustos (mediana/MAD) y HMM gaussiano de 4 estados en dos etapas, walk-forward. Cada serie se marca en la interfaz como **réplica fiel** o **reconstrucción proxy**.
+- Disponibilidad point-in-time: cada serie guarda fecha de observación, fecha desde la que el dato estaba disponible (rezago de publicación) y fecha de descarga, para evitar look-ahead en el backtest.
+- Determina y muestra el **régimen macro** actual con su probabilidad e histórico desde 2007, genera la **asignación de activos** derivada del régimen y permite ejecutar el **backtest mensual de la regla** con costes por rotación frente a SPY buy-and-hold y 60/40, guardable en el laboratorio.
+- Se actualiza junto al panel en la rutina automática (`AUTO_REFRESH`); si una fuente falla, el error queda visible por serie y no se inventan datos.
 
 ### Laboratorio quant
 
@@ -62,6 +71,7 @@ Navegador
             └─ Express + TypeScript + Zod
                  ├─ SQLite (better-sqlite3 + Drizzle ORM)
                  ├─ Yahoo Finance: históricos semanales sin clave
+                 ├─ FRED/CBOE/GDPNow: series macro del Macro Monitor
                  ├─ IA compatible con OpenAI (opcional)
                  └─ Brave Search API (opcional)
 ```
@@ -78,6 +88,7 @@ Navegador
 - Opcional: Docker y Docker Compose.
 - Opcional: clave de un proveedor de IA compatible con OpenAI.
 - Opcional: clave de Brave Search API.
+- Opcional: clave API gratuita de FRED para el Macro Monitor (sin ella se usan las descargas públicas CSV).
 
 ## Instalación local
 
@@ -170,6 +181,7 @@ Copia `.env.example` a `.env`. El fichero `.env` está excluido por `.gitignore`
 | `AI_API_KEY` | Solo para IA | vacío | Clave del proveedor de IA |
 | `AI_MODEL` | Solo para IA | vacío | Modelo a usar |
 | `BRAVE_SEARCH_API_KEY` | Solo para búsqueda | vacío | Clave de Brave Search API |
+| `FRED_API_KEY` | No | vacío | Clave API de FRED para el Macro Monitor; sin ella se usan descargas públicas CSV. Solo se usa en el servidor |
 | `EXPENSIVE_RATE_LIMIT_PER_HOUR` | No | `60` | Límite por IP y acción cara |
 
 ### Datos financieros
@@ -185,6 +197,16 @@ FINANCE_SYMBOL_MAP={"CSPX":"CSPX.L","XEON":"XEON.DE"}
 También existe un adaptador CSV de Stooq (`FINANCE_PROVIDER=stooq`), pero en el momento de preparar este repositorio Stooq respondía 403 a las descargas automatizadas desde algunos entornos, por lo que no es el proveedor por defecto.
 
 Comprueba siempre que el símbolo corresponde al instrumento y mercado que quieres seguir. Los precios pueden tener retardos, ajustes o huecos según el instrumento; la interfaz muestra la fecha de la última lectura. Respeta las condiciones de uso del proveedor que elijas, especialmente si despliegas en público o con fines comerciales.
+
+### Macro Monitor y FRED
+
+Sin configuración, el Macro Monitor descarga las series de FRED mediante su CSV público, los índices de volatilidad de CBOE y GDPNow. Si defines tu clave gratuita de FRED, el servidor usa la API oficial de FRED (con caída automática al CSV público si la clave falla):
+
+```dotenv
+FRED_API_KEY=tu_clave_fred
+```
+
+La clave vive solo en `.env` en el servidor: nunca llega al navegador ni debe subirse al repositorio. Consíguela en <https://fred.stlouisfed.org/docs/api/api_key.html>.
 
 ### IA opcional
 
@@ -233,6 +255,7 @@ Lee también [`SECURITY.md`](SECURITY.md).
 │   └── src/
 │       ├── App.tsx          # Navegación principal
 │       ├── Panel.tsx        # Panel de seguimiento
+│       ├── Macro.tsx        # Pestaña Macro Monitor
 │       ├── Lab.tsx          # Laboratorio quant
 │       ├── Methodology.tsx  # Metodología y fuentes
 │       ├── api.ts           # Cliente HTTP y tipos
@@ -242,6 +265,7 @@ Lee también [`SECURITY.md`](SECURITY.md).
 │       ├── index.ts         # Express, API, estáticos y auto-refresh
 │       ├── actions.ts       # Casos de uso y motor de backtest
 │       ├── providers.ts     # Yahoo/Stooq, IA compatible con OpenAI y Brave
+│       ├── macro.ts         # Macro Monitor: FRED/CBOE/GDPNow, HMM, asignación y backtest
 │       ├── runtime.ts       # Contexto, validación y estado de refresco
 │       ├── db.ts            # SQLite y migración inicial
 │       ├── schema.ts        # Esquema Drizzle
@@ -259,7 +283,8 @@ Lee también [`SECURITY.md`](SECURITY.md).
 ## Limitaciones conocidas
 
 - Los datos son semanales y proceden de un proveedor público; no es un feed en tiempo real ni apto para ejecutar órdenes.
-- El régimen del panel es un **proxy transparente** basado en ETF, no el HMM macro completo descrito en la metodología.
+- El régimen del panel es un **proxy transparente** basado en ETF. El Macro Monitor sí implementa compuestos macro y HMM con datos reales, pero es una **reconstrucción** de la presentación (que no publica sus 120 series ni parámetros), no una réplica exacta; la interfaz marca réplica frente a proxy serie a serie.
+- Los rezagos de publicación del Macro Monitor son aproximaciones por serie, no el calendario oficial vintage de ALFRED; los datos macro revisados pueden diferir del valor conocido en su momento.
 - El backtest usa cierres semanales, costes simplificados por rotación y una división temporal fija. No modela horquillas variables, impacto de mercado, impuestos, dividendos con precisión fiscal, sesgo de supervivencia completo ni restricciones reales de contratación.
 - La división fuera de muestra deja de ser “fuera de muestra” si se usa repetidamente para elegir parámetros. Registra las pruebas en el diario de experimentos.
 - SQLite está pensado para una sola instancia. Para alta concurrencia o varias réplicas, migra a PostgreSQL.

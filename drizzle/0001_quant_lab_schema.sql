@@ -83,3 +83,16 @@ CREATE TABLE IF NOT EXISTS risk_scenarios (
   notes TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS macro_series (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  series_id TEXT NOT NULL UNIQUE,
+  reading_json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS macro_snapshot (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  snapshot_json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
