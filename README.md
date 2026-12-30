@@ -1,0 +1,287 @@
+# Inversión quant con Machine Learning e IA
+
+Aplicación web de estudio e investigación cuantitativa que combina dos usos:
+
+1. **Panel de seguimiento** de mercados, factores, sectores y activos macro/defensivos, con régimen proxy transparente, señales semanales auditables y gráficos.
+2. **Laboratorio quant** para guardar estrategias, ejecutar backtests semanales con costes y división fuera de muestra, llevar un diario de experimentos, registrar modelos de machine learning/IA, calcular riesgo/estrés/Kelly y seguir una bibliografía especializada.
+
+> **Aviso importante:** esta herramienta es para estudio e investigación. No es asesoramiento financiero personalizado, no recomienda comprar ni vender ningún activo y no garantiza rentabilidades. La rentabilidad pasada, real o simulada, no garantiza resultados futuros.
+
+## Funciones
+
+### Panel de seguimiento
+
+- Universo inicial de 30 ETF: índices, factores, sectores, metales, duración, crédito, liquidez, dólar, petróleo y volatilidad.
+- Añadir y quitar tickers desde la interfaz.
+- Histórico semanal de hasta seis años, precio y variación semanal con fecha de lectura.
+- Régimen proxy calculado con reglas visibles: tendencia bursátil, crédito, volatilidad, dólar, tipos largos, materias primas y amplitud.
+- Comparación de factores frente al S&P 500.
+- Señales por instrumento: tendencia, medias de 10 y 40 semanas, momentum de 13/26/52 semanas, volatilidad, RSI semanal y distancia al máximo de 52 semanas.
+- Actualización manual y automática configurable.
+- Si una descarga falla, se conserva la última lectura guardada y el error queda visible; no se inventan cotizaciones.
+
+### Laboratorio quant
+
+- Estrategias guardadas con cinco reglas:
+  - seguimiento de tendencia;
+  - momentum relativo y absoluto;
+  - reversión a la media con RSI;
+  - volatilidad objetivo;
+  - paridad de riesgo inversa a la volatilidad.
+- Plantillas de estrategia editables.
+- Backtest semanal con:
+  - costes por rotación en puntos básicos;
+  - asignación explícita a liquidez;
+  - benchmark S&P 500 (SPY);
+  - métricas de rentabilidad, CAGR, volatilidad, Sharpe, Sortino, Calmar, caída máxima y tasa de acierto;
+  - división temporal 60 % en muestra / 40 % fuera de muestra;
+  - curva de capital, drawdown, rotación y pesos finales.
+- Diario de experimentos con checklist de validación: point-in-time, walk-forward, fuera de muestra, solapamiento, costes, pruebas múltiples, sobrecontrol y regímenes.
+- Generador de hipótesis y crítica escéptica con IA opcional.
+- Búsqueda web de fuentes de investigación opcional.
+- Registro de modelos ML/IA: familia, objetivo, variables, validación, estado y notas.
+- Calculadora de riesgo, escenarios de estrés guardados y tamaño de posición tipo Kelly.
+- Bibliografía quant con estado de lectura y notas.
+
+### Metodología y fuentes
+
+La sección de metodología resume el enfoque asociado a José Suárez-Lledó y Global Gradient: reglas contra el sesgo psicológico, liquidez como decisión de asignación, backtest riguroso y lectura por regímenes macro. Incluye enlaces a tres vídeos y trata la presentación *Macro Monitor* como ejemplo histórico fechado el 22-09-2026, distinguiendo historia condicional de previsión.
+
+Vídeo principal de metodología:
+
+- <https://www.youtube.com/watch?v=faggqHUlN1U>
+- <https://www.youtube.com/watch?v=lSu8Al2q2fA>
+- <https://www.youtube.com/watch?v=JUll8whhKMM>
+
+## Arquitectura
+
+```text
+Navegador
+  └─ React + Vite + Tailwind CSS + Recharts
+       └─ POST /api/actions/:accion
+            └─ Express + TypeScript + Zod
+                 ├─ SQLite (better-sqlite3 + Drizzle ORM)
+                 ├─ Yahoo Finance: históricos semanales sin clave
+                 ├─ IA compatible con OpenAI (opcional)
+                 └─ Brave Search API (opcional)
+```
+
+- El frontend y la API se sirven desde el mismo proceso en producción.
+- La persistencia es una base de datos SQLite local. Para una instancia personal o de equipo pequeño es suficiente; si necesitas varias réplicas, migra la capa `server/src/db.ts` y el esquema a PostgreSQL.
+- Las claves nunca llegan al navegador: IA y búsqueda se llaman solo desde el servidor.
+- La API valida entradas y salidas con Zod.
+
+## Requisitos
+
+- Node.js 22 o superior.
+- npm 10 o superior.
+- Opcional: Docker y Docker Compose.
+- Opcional: clave de un proveedor de IA compatible con OpenAI.
+- Opcional: clave de Brave Search API.
+
+## Instalación local
+
+```bash
+git clone https://github.com/magno000/Inversion-quant-con-Machine-Learning.git
+cd Inversion-quant-con-Machine-Learning
+cp .env.example .env
+npm ci
+npm run dev
+```
+
+Abre:
+
+- Aplicación en desarrollo: <http://localhost:5173>
+- API: <http://localhost:3000/api/health>
+
+En desarrollo, Vite sirve el frontend en el puerto 5173 y redirige `/api` al servidor Express del puerto 3000.
+
+La primera vez, el servidor crea la base de datos y, si `AUTO_REFRESH=true`, descarga el panel inicial. También puedes pulsar **Actualizar datos** en la interfaz.
+
+## Ejecución en producción sin Docker
+
+```bash
+cp .env.example .env
+# Edita .env: define ADMIN_TOKEN si la URL será pública.
+npm ci
+npm run build
+npm start
+```
+
+La aplicación quedará en <http://localhost:3000> salvo que cambies `PORT`.
+
+Comandos disponibles:
+
+| Comando | Uso |
+|---|---|
+| `npm run dev` | Frontend y servidor en modo desarrollo |
+| `npm run build` | Compila frontend y servidor |
+| `npm start` | Arranca la versión compilada |
+| `npm run typecheck` | Comprueba tipos de cliente y servidor |
+| `npm test` | Typecheck + build completo |
+
+## Despliegue con Docker
+
+```bash
+cp .env.example .env
+# Edita .env antes de exponerlo: ADMIN_TOKEN, claves opcionales, etc.
+docker compose up --build -d
+docker compose logs -f
+```
+
+Abre <http://localhost:3000>. Los datos se guardan en el volumen Docker `quant-data`, montado en `/app/data`, para que sobrevivan a recreaciones del contenedor.
+
+Para detenerlo:
+
+```bash
+docker compose down
+```
+
+No uses `docker compose down -v` salvo que quieras borrar también la base de datos del volumen.
+
+### Despliegue en una plataforma
+
+Cualquier plataforma que ejecute Node 22 o un contenedor Docker sirve: un VPS, Render, Railway, Fly.io, Coolify, etc. Configura:
+
+- comando de build: `npm ci && npm run build`;
+- comando de arranque: `npm start`;
+- variables de entorno según la tabla siguiente;
+- un volumen persistente para `DATABASE_PATH` si quieres conservar estrategias, experimentos y cotizaciones entre despliegues;
+- HTTPS delante de la aplicación si defines `ADMIN_TOKEN`.
+
+Sin volumen persistente, la app seguirá funcionando, pero la base de datos SQLite puede perderse al redesplegar.
+
+## Variables de entorno
+
+Copia `.env.example` a `.env`. El fichero `.env` está excluido por `.gitignore` y no debe subirse a GitHub.
+
+| Variable | Obligatoria | Valor por defecto | Descripción |
+|---|---:|---|---|
+| `PORT` | No | `3000` | Puerto HTTP del servidor |
+| `HOST` | No | `0.0.0.0` | Interfaz de escucha |
+| `DATABASE_PATH` | No | `./data/quant.db` | Ruta de la base de datos SQLite |
+| `ADMIN_TOKEN` | Recomendada en público | vacío | Protege acciones de escritura, actualización, backtest, IA y búsqueda. La lectura sigue pública |
+| `FINANCE_PROVIDER` | No | `yahoo` | `yahoo` o `stooq` para datos semanales sin clave; `none` desactiva descargas |
+| `FINANCE_SYMBOL_MAP` | No | vacío | JSON ticker → símbolo del proveedor para mercados no estadounidenses |
+| `FINANCE_CONCURRENCY` | No | `4` | Descargas simultáneas, entre 1 y 8 |
+| `AUTO_REFRESH` | No | `true` | Actualización automática del panel |
+| `AUTO_REFRESH_HOURS` | No | `24` | Antigüedad máxima antes de refrescar |
+| `AI_BASE_URL` | Solo para IA | `https://api.openai.com/v1` | Base compatible con OpenAI |
+| `AI_API_KEY` | Solo para IA | vacío | Clave del proveedor de IA |
+| `AI_MODEL` | Solo para IA | vacío | Modelo a usar |
+| `BRAVE_SEARCH_API_KEY` | Solo para búsqueda | vacío | Clave de Brave Search API |
+| `EXPENSIVE_RATE_LIMIT_PER_HOUR` | No | `60` | Límite por IP y acción cara |
+
+### Datos financieros
+
+Por defecto se usa el endpoint de gráficos de Yahoo Finance, sin clave, con cierres semanales ajustados cuando el proveedor los ofrece. Es un endpoint público pero no una API oficial con SLA: puede limitar peticiones o cambiar sin aviso. La aplicación guarda el histórico en SQLite y conserva la última lectura si una actualización falla.
+
+Para ETF cotizados fuera de EE. UU., usa el símbolo exacto de Yahoo Finance o define un mapa:
+
+```dotenv
+FINANCE_SYMBOL_MAP={"CSPX":"CSPX.L","XEON":"XEON.DE"}
+```
+
+También existe un adaptador CSV de Stooq (`FINANCE_PROVIDER=stooq`), pero en el momento de preparar este repositorio Stooq respondía 403 a las descargas automatizadas desde algunos entornos, por lo que no es el proveedor por defecto.
+
+Comprueba siempre que el símbolo corresponde al instrumento y mercado que quieres seguir. Los precios pueden tener retardos, ajustes o huecos según el instrumento; la interfaz muestra la fecha de la última lectura. Respeta las condiciones de uso del proveedor que elijas, especialmente si despliegas en público o con fines comerciales.
+
+### IA opcional
+
+La generación de hipótesis y la crítica de experimentos usan un endpoint compatible con OpenAI:
+
+```dotenv
+AI_BASE_URL=https://api.openai.com/v1
+AI_API_KEY=tu_clave
+AI_MODEL=tu_modelo
+```
+
+También puedes apuntar `AI_BASE_URL` a otro proveedor compatible o a un servidor local compatible, siempre que acepte `POST /chat/completions`, autenticación Bearer y `response_format: {"type":"json_object"}`.
+
+Sin `AI_API_KEY` o sin `AI_MODEL`, esas dos funciones muestran un mensaje de configuración pendiente. El resto de la aplicación sigue funcionando.
+
+### Búsqueda web opcional
+
+```dotenv
+BRAVE_SEARCH_API_KEY=tu_clave
+```
+
+Sin esta clave, la búsqueda de fuentes muestra un mensaje claro y no devuelve resultados inventados.
+
+## Seguridad
+
+Lee también [`SECURITY.md`](SECURITY.md).
+
+- No subas `.env`, claves, tokens, bases de datos ni datos personales.
+- En un despliegue público define `ADMIN_TOKEN`. Genera uno, por ejemplo, con:
+
+  ```bash
+  openssl rand -hex 32
+  ```
+
+  Cuando la interfaz intente una acción protegida, pedirá el token y lo guardará en el `localStorage` de ese navegador.
+- Usa HTTPS si el token o las claves viajan por red.
+- La lectura del estado es pública por diseño. Si tus estrategias o notas son privadas, no expongas la instancia sin una capa adicional de autenticación en el proxy o plataforma.
+- Revisa `git status` antes de cada commit. Si una clave llega a un repositorio público, revócala: borrarla después no basta.
+
+## Estructura del repositorio
+
+```text
+.
+├── client/
+│   ├── index.html
+│   └── src/
+│       ├── App.tsx          # Navegación principal
+│       ├── Panel.tsx        # Panel de seguimiento
+│       ├── Lab.tsx          # Laboratorio quant
+│       ├── Methodology.tsx  # Metodología y fuentes
+│       ├── api.ts           # Cliente HTTP y tipos
+│       └── lib.ts           # Señales, régimen proxy y formato
+├── server/
+│   └── src/
+│       ├── index.ts         # Express, API, estáticos y auto-refresh
+│       ├── actions.ts       # Casos de uso y motor de backtest
+│       ├── providers.ts     # Yahoo/Stooq, IA compatible con OpenAI y Brave
+│       ├── runtime.ts       # Contexto, validación y estado de refresco
+│       ├── db.ts            # SQLite y migración inicial
+│       ├── schema.ts        # Esquema Drizzle
+│       └── env.ts           # Carga local de .env
+├── drizzle/                 # SQL de referencia del esquema
+├── public/icon.svg
+├── .github/workflows/ci.yml
+├── .env.example
+├── Dockerfile
+├── docker-compose.yml
+├── SECURITY.md
+└── README.md
+```
+
+## Limitaciones conocidas
+
+- Los datos son semanales y proceden de un proveedor público; no es un feed en tiempo real ni apto para ejecutar órdenes.
+- El régimen del panel es un **proxy transparente** basado en ETF, no el HMM macro completo descrito en la metodología.
+- El backtest usa cierres semanales, costes simplificados por rotación y una división temporal fija. No modela horquillas variables, impacto de mercado, impuestos, dividendos con precisión fiscal, sesgo de supervivencia completo ni restricciones reales de contratación.
+- La división fuera de muestra deja de ser “fuera de muestra” si se usa repetidamente para elegir parámetros. Registra las pruebas en el diario de experimentos.
+- SQLite está pensado para una sola instancia. Para alta concurrencia o varias réplicas, migra a PostgreSQL.
+- La IA puede equivocarse o proponer hipótesis débiles. Su salida es material de investigación para revisar, no una recomendación.
+- Los vídeos enlazados son de terceros y se reproducen mediante YouTube; si el navegador o la red bloquean el reproductor, usa los enlaces directos.
+
+## Desarrollo
+
+```bash
+npm ci
+npm run dev
+npm run typecheck
+npm run build
+```
+
+Antes de enviar cambios:
+
+1. No incluyas `.env`, bases de datos ni claves.
+2. Ejecuta `npm test`.
+3. Si cambias el esquema, actualiza `server/src/schema.ts`, `server/src/db.ts` y el SQL de `drizzle/` de forma coherente.
+4. Si añades un proveedor externo, debe fallar con un mensaje claro cuando falte configuración y nunca inventar datos.
+
+## Licencia
+
+MIT. Consulta [`LICENSE`](LICENSE).
