@@ -248,7 +248,7 @@ Lee también [`SECURITY.md`](SECURITY.md).
 │       └── env.ts           # Carga local de .env
 ├── drizzle/                 # SQL de referencia del esquema
 ├── public/icon.svg
-├── .github/workflows/ci.yml
+├── docs/github-actions-ci.yml  # Plantilla opcional de CI
 ├── .env.example
 ├── Dockerfile
 ├── docker-compose.yml
@@ -274,6 +274,8 @@ npm run dev
 npm run typecheck
 npm run build
 ```
+
+La plantilla `docs/github-actions-ci.yml` puede copiarse a `.github/workflows/ci.yml` en GitHub para activar la integración continua.
 
 Antes de enviar cambios:
 
