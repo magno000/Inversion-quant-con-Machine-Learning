@@ -820,7 +820,7 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
     async handler(ctx) { return { status: await universeStatus(ctx) }; },
   }),
   refreshUniverse: defineAction({
-    description: "Descarga constituyentes de los 8 índices (Wikipedia/iShares) y los deduplica.",
+    description: "Descarga constituyentes de los 7 índices activos (Wikipedia/iShares/SEC) y los deduplica.",
     request: z.object({}),
     response: z.object({ meta: z.unknown() }),
     async handler(ctx) {
