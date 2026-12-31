@@ -1,6 +1,7 @@
 import "../src/env.js";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { INDEX_LABELS } from "../src/universe.js";
 import {
   buildProviderMetadata,
   filterPointInTime,
@@ -103,9 +104,13 @@ test("integración real de universos: SEC N-PORT y BlackRock recuperan Russell 3
       result.stocks.length >= minimumConstituentCount(index),
       `${index}: ${result.stocks.length} tickers, mínimo ${minimumConstituentCount(index)}`,
     );
-    const provider = index === "Emergentes" ? "BlackRock/iShares" : "SEC N-PORT";
-    console.log(`${provider} ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; referencia ${result.filed}`);
+    assert.equal(result.provider, index === "Emergentes" ? "BlackRock/iShares (EEM holdings workbook)" : "SEC N-PORT");
+    console.log(`${result.provider} ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; referencia ${result.filed}`);
   }
+});
+
+test("Russell 2000 está completamente fuera del universo activo de acciones", () => {
+  assert.equal(INDEX_LABELS.includes("Russell 2000" as never), false);
 });
 
 test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
