@@ -360,7 +360,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
       return result;
     }
     if (offset + batchSize < Math.min(candidates.length, maxCandidates)) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
   throw new Error("SEC N-PORT: no se encontró el XML estructurado de " + seriesName
