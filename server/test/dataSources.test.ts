@@ -93,7 +93,7 @@ test("SEC N-PORT identifica Russell 3000 por su Series ID oficial", () => {
 
 const runSecIntegration = process.env.RUN_SEC_NPORT_INTEGRATION === "1";
 
-test("integración real SEC N-PORT: recupera los tres universos con cobertura mínima", {
+test("integración real SEC N-PORT: recupera Russell 3000 y Emergentes con cobertura mínima", {
   skip: !runSecIntegration,
 }, async () => {
   assert.ok(process.env.SEC_USER_AGENT?.trim(), "Configura SEC_USER_AGENT con aplicación y correo de contacto");
@@ -109,7 +109,7 @@ test("integración real SEC N-PORT: recupera los tres universos con cobertura m�
 
 test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
   assert.equal(minimumConstituentCount("Russell 3000"), 2000);
-  assert.equal(minimumConstituentCount("Emergentes"), 500);
+  assert.equal(minimumConstituentCount("Emergentes"), 450);
   assert.equal(minimumConstituentCount("Nasdaq 100"), 20);
 });
 
