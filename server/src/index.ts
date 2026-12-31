@@ -25,7 +25,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-const READ_ONLY = new Set(["getState", "getMacro"]);
+const READ_ONLY = new Set(["getState", "getMacro", "getGradient", "getUniverseStatus", "getForest"]);
 const EXPENSIVE = new Set([
   "refreshPanel",
   "populatePanel",
@@ -36,6 +36,11 @@ const EXPENSIVE = new Set([
   "searchResearch",
   "refreshMacro",
   "runMacroBacktest",
+  "computeGradient",
+  "refreshUniverse",
+  "loadStockPrices",
+  "loadStockFundamentals",
+  "runForest",
 ]);
 
 function tokenMatches(provided: string, expected: string): boolean {

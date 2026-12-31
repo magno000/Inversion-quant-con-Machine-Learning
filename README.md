@@ -1,10 +1,11 @@
 # Inversión quant con Machine Learning e IA
 
-Aplicación web de estudio e investigación cuantitativa que combina tres usos:
+Aplicación web de estudio e investigación cuantitativa que combina cuatro usos:
 
 1. **Panel de seguimiento** de mercados, factores, sectores y activos macro/defensivos, con régimen proxy transparente, señales semanales auditables y gráficos.
 2. **Macro Monitor** con datos reales de FRED, CBOE y GDPNow (Fed de Atlanta): régimen macro HMM, compuestos, asignación derivada y backtest de la regla.
-3. **Laboratorio quant** para guardar estrategias, ejecutar backtests semanales con costes y división fuera de muestra, llevar un diario de experimentos, registrar modelos de machine learning/IA, calcular riesgo/estrés/Kelly y seguir una bibliografía especializada.
+3. **Global Gradiente ML** con los cuatro pilares de la metodología: EMF/KNN/clustering, Hierarchical Risk Parity, liquidez por probabilidad de mercado y Random Forest sobre acciones.
+4. **Laboratorio quant** para guardar estrategias, ejecutar backtests semanales con costes y división fuera de muestra, llevar un diario de experimentos, registrar modelos de machine learning/IA, calcular riesgo/estrés/Kelly y seguir una bibliografía especializada.
 
 > **Aviso importante:** esta herramienta es para estudio e investigación. No es asesoramiento financiero personalizado, no recomienda comprar ni vender ningún activo y no garantiza rentabilidades. La rentabilidad pasada, real o simulada, no garantiza resultados futuros.
 
@@ -28,6 +29,17 @@ Aplicación web de estudio e investigación cuantitativa que combina tres usos:
 - Disponibilidad point-in-time: cada serie guarda fecha de observación, fecha desde la que el dato estaba disponible (rezago de publicación) y fecha de descarga, para evitar look-ahead en el backtest.
 - Determina y muestra el **régimen macro** actual con su probabilidad e histórico desde 2007, genera la **asignación de activos** derivada del régimen y permite ejecutar el **backtest mensual de la regla** con costes por rotación frente a SPY buy-and-hold y 60/40, guardable en el laboratorio.
 - Se actualiza junto al panel en la rutina automática (`AUTO_REFRESH`); si una fuente falla, el error queda visible por serie y no se inventan datos.
+
+### Global Gradiente ML
+
+Pestaña con los cuatro pilares descritos por José Suárez-Lledó para Global Gradient, como **reconstrucción transparente** (el vídeo de referencia no publica los parámetros exactos ni el universo del fondo):
+
+1. **Tendencia medio plazo por EMF**: Entorno Macro-Financiero mensual de 7 factores (los 5 compuestos del Macro Monitor más momentum de 6 meses de crecimiento e inflación), meses históricos similares por KNN/distancia euclídea con embargo anti-fugas de 12 meses, clustering k-means y selección de ETF por desempeño posterior en meses similares ponderado por cercanía. Defectos: 20 vecinos, 6 clusters, 6 activos, coste 10 pb.
+2. **Hierarchical Risk Parity**: HRP clásico de López de Prado sobre los seleccionados (correlación mensual, distancia √(0,5·(1−ρ)), clustering jerárquico, cuasi-diagonalización y bisección recursiva de varianza inversa), ventana de 36 meses y límite de peso del 40 % por defecto, comparado con equiponderado e inversa de volatilidad (VaR, volatilidad, caída máxima).
+3. **Liquidez por probabilidad de mercado**: regresión logística L2 mensual de P(retorno S&P 500 > 0) con 11 variables (7 EMF + tendencia/volatilidad del SPY), walk-forward con recalibración Platt; curva configurable con defecto 70 % invertido si P≤25 % y 95 % si P≥50 %, resto en BIL sobre la cartera HRP. Muestra calibración, AUC/Brier y si el peor mes del backtest cumple el objetivo de caída mensual ≤18-20 % (sin garantizarlo).
+4. **Random Forest corto plazo sobre acciones**: universo S&P 500, Russell 3000, Russell 2000, Nasdaq 100, EuroStoxx 50, STOXX Europe 600, Ibex 35 y mercados emergentes, deduplicado con pertenencia por índice. Constituyentes de Wikipedia y holdings públicos de iShares (Russell/EM), precios mensuales Yahoo Finance/Stooq y ratios financieros EE. UU. de SEC EDGAR point-in-time por fecha de presentación, todo sin clave y con carga por lotes reanudable desde la interfaz. Random Forest propio (23 variables de mercado y ratios, historia mínima 6 años configurable) con optimización bayesiana GP-EI de hiperparámetros solo dentro de la ventana de entrenamiento, reentrenamiento anual walk-forward con purga, recalibración Platt, ranking top-50 por probabilidad de retorno positivo y backtest top-20 mensual con costes frente a SPY y 60/40, guardable en el laboratorio con ficha de modelo. El entrenamiento completo puede tardar varios minutos.
+
+Limitaciones de la fase 4: la composición de los índices es la actual (**sesgo de supervivencia**), los ratios solo cubren EE. UU. (fuera van ausentes), los retornos son en divisa local sin conversión, y la cobertura real por índice depende de que los proveedores públicos respondan (la interfaz muestra constituyentes y precios cargados por índice, con el error si una fuente falla).
 
 ### Laboratorio quant
 
@@ -71,7 +83,8 @@ Navegador
             └─ Express + TypeScript + Zod
                  ├─ SQLite (better-sqlite3 + Drizzle ORM)
                  ├─ Yahoo Finance: históricos semanales sin clave
-                 ├─ FRED/CBOE/GDPNow: series macro del Macro Monitor
+                 ├─ FRED/CBOE/GDPNow: series macro del Macro Monitor y EMF
+                 ├─ Wikipedia/iShares/SEC EDGAR: universo y ratios fase 4
                  ├─ IA compatible con OpenAI (opcional)
                  └─ Brave Search API (opcional)
 ```
@@ -256,6 +269,7 @@ Lee también [`SECURITY.md`](SECURITY.md).
 │       ├── App.tsx          # Navegación principal
 │       ├── Panel.tsx        # Panel de seguimiento
 │       ├── Macro.tsx        # Pestaña Macro Monitor
+│       ├── Gradient.tsx     # Pestaña Global Gradiente ML (fases 1-4)
 │       ├── Lab.tsx          # Laboratorio quant
 │       ├── Methodology.tsx  # Metodología y fuentes
 │       ├── api.ts           # Cliente HTTP y tipos
@@ -266,6 +280,9 @@ Lee también [`SECURITY.md`](SECURITY.md).
 │       ├── actions.ts       # Casos de uso y motor de backtest
 │       ├── providers.ts     # Yahoo/Stooq, IA compatible con OpenAI y Brave
 │       ├── macro.ts         # Macro Monitor: FRED/CBOE/GDPNow, HMM, asignación y backtest
+│       ├── gradient.ts      # Fases 1-3: EMF/KNN/k-means, HRP y liquidez
+│       ├── universe.ts      # Fase 4: constituyentes, precios y ratios SEC por lotes
+│       ├── forest.ts        # Fase 4: Random Forest + optimización bayesiana GP-EI
 │       ├── runtime.ts       # Contexto, validación y estado de refresco
 │       ├── db.ts            # SQLite y migración inicial
 │       ├── schema.ts        # Esquema Drizzle
@@ -288,6 +305,7 @@ Lee también [`SECURITY.md`](SECURITY.md).
 - El backtest usa cierres semanales, costes simplificados por rotación y una división temporal fija. No modela horquillas variables, impacto de mercado, impuestos, dividendos con precisión fiscal, sesgo de supervivencia completo ni restricciones reales de contratación.
 - La división fuera de muestra deja de ser “fuera de muestra” si se usa repetidamente para elegir parámetros. Registra las pruebas en el diario de experimentos.
 - SQLite está pensado para una sola instancia. Para alta concurrencia o varias réplicas, migra a PostgreSQL.
+- Global Gradiente ML es una reconstrucción: ni el EMF de 7 factores, ni la curva de liquidez, ni el universo de acciones reproducen parámetros internos del fondo, que no constan. Los modelos pueden apenas discriminar (la interfaz muestra AUC/Brier fuera de muestra tal cual) y el backtest de acciones está favorecido por el sesgo de supervivencia.
 - La IA puede equivocarse o proponer hipótesis débiles. Su salida es material de investigación para revisar, no una recomendación.
 - Los vídeos enlazados son de terceros y se reproducen mediante YouTube; si el navegador o la red bloquean el reproductor, usa los enlaces directos.
 

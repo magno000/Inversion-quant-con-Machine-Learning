@@ -10,6 +10,9 @@ import {
 import { asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import { buildMacroSnapshot, loadMacro, macroBacktest, saveMacro } from "./macro.js";
+import { computeGradient, GRADIENT_DEFAULTS } from "./gradient.js";
+import { getStore, loadFundamentalsBatch, loadPriceBatch, saveUniverse, setStore, universeStatus } from "./universe.js";
+import { runForest } from "./forest.js";
 
 const PANEL_REFRESH = "panel";
 
@@ -763,6 +766,136 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
       }
       ctx.invalidateQueries();
       return { runId, metrics: result.metrics as Record<string, unknown>, curve: result.curve };
+    },
+  }),
+
+  getGradient: defineAction({
+    description: "Último cálculo Global Gradiente ML (fases 1-3) guardado o null.",
+    request: z.object({}),
+    response: z.object({ result: z.unknown().nullable() }),
+    async handler(ctx) { return { result: await getStore(ctx, "gradient") }; },
+  }),
+  computeGradient: defineAction({
+    description: "Calcula EMF/KNN/clustering, HRP y liquidez (fases 1-3) con datos reales; opcionalmente guarda el backtest en el laboratorio.",
+    request: z.object({
+      neighbors: z.number().int().min(3).max(60).default(GRADIENT_DEFAULTS.neighbors),
+      clusters: z.number().int().min(2).max(12).default(GRADIENT_DEFAULTS.clusters),
+      assets: z.number().int().min(2).max(15).default(GRADIENT_DEFAULTS.assets),
+      costBps: z.number().min(0).max(200).default(GRADIENT_DEFAULTS.costBps),
+      embargoMonths: z.number().int().min(0).max(36).default(GRADIENT_DEFAULTS.embargoMonths),
+      hrpWindow: z.number().int().min(12).max(120).default(GRADIENT_DEFAULTS.hrpWindow),
+      maxWeightPct: z.number().min(5).max(100).default(GRADIENT_DEFAULTS.maxWeightPct),
+      liquidityLowProb: z.number().min(0).max(90).default(GRADIENT_DEFAULTS.liquidityLowProb),
+      liquidityLowInvested: z.number().min(0).max(100).default(GRADIENT_DEFAULTS.liquidityLowInvested),
+      liquidityHighProb: z.number().min(10).max(100).default(GRADIENT_DEFAULTS.liquidityHighProb),
+      liquidityHighInvested: z.number().min(0).max(100).default(GRADIENT_DEFAULTS.liquidityHighInvested),
+      save: z.boolean().default(false),
+    }),
+    response: z.object({ result: z.unknown(), runId: z.number().nullable() }),
+    async handler(ctx, args) {
+      const { save, ...params } = args;
+      let snapshot = (await loadMacro(ctx)) as Awaited<ReturnType<typeof buildMacroSnapshot>> | null;
+      if (!snapshot) { snapshot = await buildMacroSnapshot(); await saveMacro(ctx, snapshot); }
+      const result = await computeGradient(snapshot, params);
+      await setStore(ctx, "gradient", result);
+      let runId: number | null = null;
+      if (save) {
+        const inserted = await ctx.db().insert(schema.backtestRuns).values({
+          strategyId: null, name: "Global Gradiente ML: EMF + HRP + liquidez",
+          paramsJson: JSON.stringify({ rule: "global_gradient_ml", ...params }),
+          metricsJson: JSON.stringify(result.backtest.metrics),
+          curveJson: JSON.stringify(result.backtest.curve),
+          weightsJson: JSON.stringify(result.current.weights.map((w) => ({
+            symbol: w.symbol, weightPct: w.hrpLiquidityPct }))),
+        }).returning({ id: schema.backtestRuns.id });
+        runId = inserted[0]?.id ?? null;
+      }
+      ctx.invalidateQueries();
+      return { result, runId };
+    },
+  }),
+  getUniverseStatus: defineAction({
+    description: "Estado del universo de acciones fase 4: cobertura por índice y datos cargados.",
+    request: z.object({}),
+    response: z.object({ status: z.unknown() }),
+    async handler(ctx) { return { status: await universeStatus(ctx) }; },
+  }),
+  refreshUniverse: defineAction({
+    description: "Descarga constituyentes de los 8 índices (Wikipedia/iShares) y los deduplica.",
+    request: z.object({}),
+    response: z.object({ meta: z.unknown() }),
+    async handler(ctx) {
+      const meta = await saveUniverse(ctx);
+      ctx.invalidateQueries();
+      return { meta };
+    },
+  }),
+  loadStockPrices: defineAction({
+    description: "Carga un lote reanudable de precios mensuales (Yahoo/Stooq) del universo.",
+    request: z.object({ batchSize: z.number().int().min(10).max(1000).default(250) }),
+    response: z.object({ progress: z.unknown() }),
+    async handler(ctx, args) {
+      const progress = await loadPriceBatch(ctx, args.batchSize);
+      ctx.invalidateQueries();
+      return { progress };
+    },
+  }),
+  loadStockFundamentals: defineAction({
+    description: "Carga un lote reanudable de ratios SEC EDGAR point-in-time (EE. UU.).",
+    request: z.object({ batchSize: z.number().int().min(10).max(500).default(100) }),
+    response: z.object({ progress: z.unknown() }),
+    async handler(ctx, args) {
+      const progress = await loadFundamentalsBatch(ctx, args.batchSize);
+      ctx.invalidateQueries();
+      return { progress };
+    },
+  }),
+  getForest: defineAction({
+    description: "Último resultado Random Forest fase 4 guardado o null.",
+    request: z.object({}),
+    response: z.object({ result: z.unknown().nullable() }),
+    async handler(ctx) { return { result: await getStore(ctx, "forest") }; },
+  }),
+  runForest: defineAction({
+    description: "Entrena Random Forest + optimización bayesiana walk-forward, ranking top-50 y backtest top-N; opcionalmente guarda en laboratorio y registro de modelos.",
+    request: z.object({
+      minYears: z.number().int().min(3).max(12).default(6),
+      topN: z.number().int().min(5).max(50).default(20),
+      costBps: z.number().min(0).max(200).default(10),
+      backtestYears: z.number().int().min(2).max(15).default(8),
+      boTrials: z.number().int().min(4).max(30).default(12),
+      save: z.boolean().default(false),
+    }),
+    response: z.object({ result: z.unknown(), runId: z.number().nullable() }),
+    async handler(ctx, args) {
+      const { save, ...params } = args;
+      const result = await runForest(ctx, params);
+      await setStore(ctx, "forest", result);
+      let runId: number | null = null;
+      if (save) {
+        const db = ctx.db();
+        const inserted = await db.insert(schema.backtestRuns).values({
+          strategyId: null, name: "Global Gradiente ML: Random Forest top-" + params.topN,
+          paramsJson: JSON.stringify({ rule: "random_forest", ...params }),
+          metricsJson: JSON.stringify({ ...result.backtest.metrics, quality: result.quality }),
+          curveJson: JSON.stringify(result.backtest.curve),
+          weightsJson: JSON.stringify(result.ranking.slice(0, params.topN)
+            .map((r) => ({ symbol: r.symbol, weightPct: 100 / params.topN }))),
+        }).returning({ id: schema.backtestRuns.id });
+        runId = inserted[0]?.id ?? null;
+        await db.insert(schema.models).values({
+          name: "Random Forest Global Gradiente ML",
+          family: "Random Forest + optimización bayesiana GP-EI",
+          target: "Probabilidad de retorno positivo el mes siguiente",
+          features: result.featureImportance.map((f) => f.label).join(", "),
+          validation: "Walk-forward anual con purga; AUC " + String(result.quality.auc) +
+            ", Brier " + String(result.quality.brier),
+          status: "en_validacion",
+          notes: result.limitations.join(" "),
+        });
+      }
+      ctx.invalidateQueries();
+      return { result, runId };
     },
   }),
 } satisfies ActionsModule;

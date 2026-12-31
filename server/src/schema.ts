@@ -108,3 +108,21 @@ export const macroSnapshot = sqliteTable("macro_snapshot", {
   snapshotJson: text("snapshot_json").notNull().default("{}"),
   updatedAt: ts("updated_at"),
 });
+
+export const gradientStore = sqliteTable("gradient_store", {
+  key: text("key").primaryKey(),
+  json: text("json").notNull().default("{}"),
+  updatedAt: ts("updated_at"),
+});
+export const stockData = sqliteTable("stock_data", {
+  symbol: text("symbol").primaryKey(),
+  name: text("name").notNull().default(""),
+  indicesJson: text("indices_json").notNull().default("[]"),
+  sector: text("sector").notNull().default(""),
+  currency: text("currency"),
+  pricesJson: text("prices_json").notNull().default("{}"),
+  fundamentalsJson: text("fundamentals_json").notNull().default("null"),
+  priceStatus: text("price_status").notNull().default("pending"),
+  priceError: text("price_error"),
+  updatedAt: ts("updated_at"),
+});

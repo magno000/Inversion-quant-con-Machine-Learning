@@ -96,3 +96,20 @@ CREATE TABLE IF NOT EXISTS macro_snapshot (
   snapshot_json TEXT NOT NULL DEFAULT '{}',
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gradient_store (
+  key TEXT PRIMARY KEY,
+  json TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stock_data (
+  symbol TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  indices_json TEXT NOT NULL DEFAULT '[]',
+  sector TEXT NOT NULL DEFAULT '',
+  currency TEXT,
+  prices_json TEXT NOT NULL DEFAULT '{}',
+  fundamentals_json TEXT NOT NULL DEFAULT 'null',
+  price_status TEXT NOT NULL DEFAULT 'pending',
+  price_error TEXT,
+  updated_at INTEGER NOT NULL
+);

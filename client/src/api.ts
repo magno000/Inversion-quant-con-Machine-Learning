@@ -130,6 +130,61 @@ export type MacroSnapshot = {
   readings: MacroReading[]; methodology: string;
 };
 
+export type SchemeMetrics = {
+  months: number; cagrPct: number; volPct: number; maxDrawdownPct: number;
+  sharpe: number; var95Pct?: number; worstMonthPct?: number;
+};
+export type GradientResult = {
+  computedAt: string; assetsUsed: string[]; assetsFailed: string[];
+  emfLabels: string[];
+  current: {
+    month: string; emf: number[];
+    neighbors: { month: string; distance: number; spyNextPct: number | null }[];
+    scores: { symbol: string; scorePct: number }[];
+    selected: string[];
+    weights: { symbol: string; equalPct: number; invVolPct: number; hrpPct: number; hrpLiquidityPct: number }[];
+    liquidityWeightPct: number;
+    exAnte: Record<string, { volPct: number; var95HistPct: number; var95ParamPct: number; worstMonthPct: number }>;
+    hrpOrder: string[];
+    hrpMerges: { a: string[]; b: string[]; distance: number }[];
+    corr: { symbols: string[]; matrix: number[][] };
+    cluster: number;
+    clusters: { id: number; months: number; centroid: number[]; current: boolean }[];
+    liquidity: { rawProbPct: number | null; probPct: number | null; investedPct: number;
+      coefficients: { label: string; beta: number }[] };
+  };
+  liquidityHistory: { month: string; probPct: number; investedPct: number }[];
+  liquidityQuality: { months: number; accuracyPct: number | null; auc: number | null;
+    brier: number | null; brierBase: number | null; ceilingSharePct: number | null;
+    calibration: { bucket: string; n: number; meanProbPct: number | null; realizedPct: number | null }[] };
+  backtest: { curve: Record<string, unknown>[];
+    metrics: Record<string, SchemeMetrics> & { avgTurnoverPct: number | null };
+    worstMonthObjective: { limit18Met: boolean; limit20Met: boolean; worstMonthPct: number; note: string } };
+  methodology: string;
+};
+export type UniverseStatus = {
+  meta: { fetchedAt?: string; totalDeduped?: number;
+    coverage?: Record<string, { count: number; error: string | null; source: string }> } | null;
+  total: number; withPrices: number; withFundamentals: number;
+  byIndex: Record<string, { total: number; withPrices: number }>;
+};
+export type ForestResult = {
+  computedAt: string;
+  universe: { total: number; withPrices: number; eligibleCurrent: number; withFundamentals: number };
+  ranking: { symbol: string; name: string; indices: string[]; sector: string;
+    currency: string | null; probPct: number }[];
+  quality: { oosSamples: number; accuracyPct: number; auc: number | null;
+    brier: number; brierBase: number; logLoss: number;
+    calibration: { bucket: string; n: number; meanProbPct: number | null; realizedPct: number | null }[] };
+  backtest: { curve: Record<string, unknown>[];
+    metrics: Record<string, SchemeMetrics> & { avgTurnoverPct: number | null } };
+  featureImportance: { label: string; importancePct: number }[];
+  boHistory: { year: number; score: number;
+    hyper: { trees: number; depth: number; mtry: number; minLeaf: number; sampleFrac: number } }[];
+  hyper: { trees: number; depth: number; mtry: number; minLeaf: number; sampleFrac: number };
+  limitations: string[];
+};
+
 export type ActionResponses = {
   getState: State;
   refreshPanel: { status: RefreshStatus };
@@ -175,6 +230,14 @@ export type ActionResponses = {
     metrics: Record<string, unknown>;
     curve: Record<string, unknown>[];
   };
+  getGradient: { result: GradientResult | null };
+  computeGradient: { result: GradientResult; runId: number | null };
+  getUniverseStatus: { status: UniverseStatus };
+  refreshUniverse: { meta: unknown };
+  loadStockPrices: { progress: Record<string, number> };
+  loadStockFundamentals: { progress: Record<string, number> };
+  getForest: { result: ForestResult | null };
+  runForest: { result: ForestResult; runId: number | null };
   searchResearch: {
     results: {
       title: string;
@@ -286,6 +349,14 @@ export const api = {
     dataNeeded: string;
   }) => call("critiqueExperiment", args),
   searchResearch: (args: { query: string }) => call("searchResearch", args),
+  getGradient: (args: Record<string, never>) => call("getGradient", args),
+  computeGradient: (args: Record<string, number | boolean>) => call("computeGradient", args),
+  getUniverseStatus: (args: Record<string, never>) => call("getUniverseStatus", args),
+  refreshUniverse: (args: Record<string, never>) => call("refreshUniverse", args),
+  loadStockPrices: (args: { batchSize: number }) => call("loadStockPrices", args),
+  loadStockFundamentals: (args: { batchSize: number }) => call("loadStockFundamentals", args),
+  getForest: (args: Record<string, never>) => call("getForest", args),
+  runForest: (args: Record<string, number | boolean>) => call("runForest", args),
   getMacro: (args: Record<string, never>) => call("getMacro", args),
   refreshMacro: (args: Record<string, never>) => call("refreshMacro", args),
   runMacroBacktest: (args: { costBps: number; save: boolean }) =>

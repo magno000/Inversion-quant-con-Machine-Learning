@@ -1,0 +1,447 @@
+// Fase 4: universo de acciones (S&P 500, Russell 3000, Russell 2000,
+// Nasdaq 100, EuroStoxx 50, STOXX Europe 600, Ibex 35 y emergentes) con
+// proveedores públicos sin clave: Wikipedia (constituyentes), iShares
+// (holdings públicos Russell/EM), Yahoo Finance/Stooq (precios mensuales)
+// y SEC EDGAR (ratios EE. UU. point-in-time por fecha de presentación).
+// La composición es la actual: el backtest tiene sesgo de supervivencia.
+import { eq } from "drizzle-orm";
+import * as schema from "./schema.js";
+import type { Ctx } from "./runtime.js";
+
+export type Constituent = {
+  symbol: string; name: string; sector: string; index: string;
+};
+const UA_WIKI = { "user-agent": "inversion-quant/1.0 (research; github magno000)" };
+const UA_BROWSER = {
+  "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
+};
+export const INDEX_LABELS = [
+  "S&P 500", "Russell 3000", "Russell 2000", "Nasdaq 100",
+  "EuroStoxx 50", "STOXX Europe 600", "Ibex 35", "Emergentes",
+] as const;
+
+const cleanCell = (s: string) => s
+  .replace(/\{\{(?:flag|Flagicon|GER|FRA|ESP|ITA|NLD|BEL|CHE|SWE|DNK|NOR|FIN|POL|GRC|AUT|IRL|PRT|LUX)\|?([^}]*)\}\}/gi, " $1 ")
+  .replace(/\{\{[^}]*\}\}/g, " ").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
+  .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/<[^>]+>/g, " ")
+  .replace(/'''?/g, "").replace(/\s+/g, " ").trim();
+const normSymbol = (s: string) => s.trim().toUpperCase()
+  .replace(/\s+/g, "").replace(/\.([A-Z])$/, "-$1");
+
+async function fetchRetry(url: string, init?: RequestInit): Promise<Response> {
+  let last: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await fetch(url, init); }
+    catch (e) { last = e; await new Promise((r) => setTimeout(r, 800 * (attempt + 1))); }
+  }
+  throw last instanceof Error ? last : new Error("fetch failed");
+}
+async function wikiText(page: string): Promise<string> {
+  const res = await fetchRetry(
+    `https://en.wikipedia.org/w/api.php?action=parse&page=${page}&prop=wikitext&format=json`,
+    { headers: UA_WIKI },
+  );
+  if (!res.ok) throw new Error(`Wikipedia ${page}: HTTP ${res.status}`);
+  const j = (await res.json()) as { parse?: { wikitext?: { "*": string } } };
+  const text = j.parse?.wikitext?.["*"];
+  if (!text) throw new Error(`Wikipedia ${page}: sin wikitext`);
+  return text;
+}
+function tableRows(text: string, fromMarker?: string): string[][] {
+  const start = fromMarker ? text.indexOf(fromMarker) : 0;
+  const slice = start >= 0 ? text.slice(start) : text;
+  return slice.split("|-").map((row) =>
+    row.split(/\|\||\n\|/).map(cleanCell).filter((c) => c.length > 0));
+}
+async function wikiSp500(): Promise<Constituent[]> {
+  const text = await wikiText("List_of_S%26P_500_companies");
+  const out: Constituent[] = [];
+  for (const m of text.matchAll(/\{\{(?:NyseSymbol|NasdaqSymbol)\|([^}]+)\}\}\s*\n\|\|\s*\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*\n\|\|\s*([^\n|]+)/g)) {
+    out.push({ symbol: normSymbol(m[1] ?? ""), name: cleanCell(m[2] ?? ""),
+      sector: cleanCell(m[3] ?? ""), index: "S&P 500" });
+  }
+  return out;
+}
+async function wikiNasdaq100(): Promise<Constituent[]> {
+  const text = await wikiText("List_of_NASDAQ-100_companies");
+  const out: Constituent[] = [];
+  for (const row of tableRows(text)) {
+    const sym = row[0] ?? "";
+    if (/^[A-Z][A-Z0-9.]{0,6}$/.test(sym) && row.length >= 4)
+      out.push({ symbol: normSymbol(sym), name: row[1] ?? sym,
+        sector: row[3] ?? "", index: "Nasdaq 100" });
+  }
+  return out;
+}
+async function wikiEuroStoxx50(): Promise<Constituent[]> {
+  const text = await wikiText("EURO_STOXX_50");
+  const out: Constituent[] = [];
+  for (const row of tableRows(text, 'id="constituents"')) {
+    const sym = row[0] ?? "";
+    if (/^[A-Z0-9]+\.[A-Z]{1,3}$/.test(sym))
+      out.push({ symbol: sym, name: row[2] ?? sym, sector: row[5] ?? "", index: "EuroStoxx 50" });
+  }
+  return out;
+}
+async function wikiStoxx600(): Promise<Constituent[]> {
+  const text = await wikiText("STOXX_Europe_600");
+  const suffix: Record<string, string> = {
+    "United Kingdom": ".L", Italy: ".MI", Sweden: ".ST", Netherlands: ".AS",
+    Belgium: ".BR", Switzerland: ".SW", France: ".PA", Germany: ".DE",
+    Spain: ".MC", Denmark: ".CO", Norway: ".OL", Finland: ".HE",
+    Poland: ".WA", Greece: ".AT", Austria: ".VI", Ireland: ".IR",
+    Portugal: ".LS", Luxembourg: ".LU",
+  };
+  const out: Constituent[] = [];
+  for (const row of tableRows(text, 'id="constituents"')) {
+    if (row.length < 5) continue;
+    const tickerCell = row[1] ?? "";
+    const ticker = (tickerCell.split(/\s+/).pop() ?? "").replace(/[^A-Z0-9.-]/gi, "").toUpperCase();
+    const country = Object.keys(suffix).find((c) => (row[4] ?? "").includes(c)) ?? "";
+    if (!ticker || !/[A-Z]/.test(ticker) || ticker.length > 12) continue;
+    const symbol = ticker.includes(".") ? ticker : ticker + (suffix[country] ?? "");
+    out.push({ symbol, name: row[0] ?? ticker, sector: row[row.length - 1] ?? "",
+      index: "STOXX Europe 600" });
+  }
+  return out;
+}
+async function wikiIbex35(): Promise<Constituent[]> {
+  const text = await wikiText("IBEX_35");
+  const out: Constituent[] = [];
+  for (const m of text.matchAll(/ISIN=[A-Z0-9]+\s+([A-Z0-9]+\.MC)\]\s*\n\|\[\[([^\]|]+)(?:\|([^\]]*))?\]\]\s*\n\|([^\n]+)/g)) {
+    out.push({ symbol: m[1] ?? "", name: cleanCell(m[3] || m[2] || ""),
+      sector: cleanCell(m[4] ?? ""), index: "Ibex 35" });
+  }
+  return out;
+}
+// iShares: holdings públicos en CSV. Si el proveedor devuelve HTML
+// (protección anti-bot), se registra el fallo y la cobertura lo refleja.
+async function isharesHoldings(productId: string, slug: string, file: string, index: string) {
+  const url = `https://www.ishares.com/us/products/${productId}/${slug}/1467271812596.ajax` +
+    `?fileType=csv&fileName=${file}_holdings&dataType=fund`;
+  const res = await fetchRetry(url, { headers: UA_BROWSER });
+  if (!res.ok) throw new Error(`iShares ${file}: HTTP ${res.status}`);
+  const text = await res.text();
+  if (text.trimStart().startsWith("<"))
+    throw new Error(`iShares ${file}: respuesta HTML, no CSV (posible protección anti-bot)`);
+  const lines = text.split(/\r?\n/);
+  const headIdx = lines.findIndex((l) => /^Ticker,/i.test(l));
+  if (headIdx < 0) throw new Error(`iShares ${file}: CSV sin cabecera Ticker`);
+  const splitCsv = (line: string) => {
+    const cells: string[] = []; let cur = "", quoted = false;
+    for (const ch of line) {
+      if (ch === '"') quoted = !quoted;
+      else if (ch === "," && !quoted) { cells.push(cur); cur = ""; }
+      else cur += ch;
+    }
+    cells.push(cur);
+    return cells.map((c) => c.trim());
+  };
+  const head = splitCsv(lines[headIdx] ?? "");
+  const col = (name: string) => head.findIndex((h) => h.toLowerCase() === name);
+  const iTicker = col("ticker"), iName = col("name"), iSector = col("sector"),
+    iAsset = col("asset class"), iLoc = col("location");
+  const out: Constituent[] = [];
+  for (const line of lines.slice(headIdx + 1)) {
+    if (!line.trim()) continue;
+    const c = splitCsv(line);
+    const ticker = (c[iTicker] ?? "").trim();
+    const asset = iAsset >= 0 ? (c[iAsset] ?? "") : "Equity";
+    if (!ticker || ticker === "-" || !/equity/i.test(asset)) continue;
+    out.push({
+      symbol: normSymbol(ticker), name: c[iName] ?? ticker,
+      sector: iSector >= 0 ? (c[iSector] ?? "") : "",
+      index,
+    });
+    void iLoc;
+  }
+  return out;
+}
+
+export async function fetchConstituents() {
+  const jobs: [string, () => Promise<Constituent[]>][] = [
+    ["S&P 500", wikiSp500],
+    ["Russell 3000", () => isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000")],
+    ["Russell 2000", () => isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000")],
+    ["Nasdaq 100", wikiNasdaq100],
+    ["EuroStoxx 50", wikiEuroStoxx50],
+    ["STOXX Europe 600", wikiStoxx600],
+    ["Ibex 35", wikiIbex35],
+    ["Emergentes", () => isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes")],
+  ];
+  const coverage: Record<string, { count: number; error: string | null; source: string }> = {};
+  const merged = new Map<string, { symbol: string; name: string; sector: string; indices: Set<string> }>();
+  for (const [label, fn] of jobs) {
+    try {
+      const list = await fn();
+      if (list.length < 20) throw new Error(`solo ${list.length} constituyentes parseados`);
+      coverage[label] = {
+        count: list.length, error: null,
+        source: label.startsWith("Russell") || label === "Emergentes"
+          ? "iShares holdings públicos" : "Wikipedia (constituyentes)",
+      };
+      for (const c of list) {
+        if (!c.symbol) continue;
+        const cur = merged.get(c.symbol) ??
+          { symbol: c.symbol, name: c.name, sector: c.sector, indices: new Set<string>() };
+        cur.indices.add(c.index);
+        if (!cur.name && c.name) cur.name = c.name;
+        if (!cur.sector && c.sector) cur.sector = c.sector;
+        merged.set(c.symbol, cur);
+      }
+    } catch (e) {
+      coverage[label] = { count: 0, source: label.startsWith("Russell") || label === "Emergentes"
+        ? "iShares holdings públicos" : "Wikipedia (constituyentes)",
+        error: e instanceof Error ? e.message : String(e) };
+    }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  return { coverage, stocks: [...merged.values()] };
+}
+
+export async function saveUniverse(ctx: Ctx) {
+  const { coverage, stocks } = await fetchConstituents();
+  const db = ctx.db();
+  const existing = new Map((await db.select().from(schema.stockData))
+    .map((r) => [r.symbol, r]));
+  for (const s of stocks) {
+    const prev = existing.get(s.symbol);
+    const values = {
+      symbol: s.symbol, name: s.name || prev?.name || s.symbol,
+      indicesJson: JSON.stringify([...s.indices]),
+      sector: s.sector || prev?.sector || "",
+      updatedAt: new Date(),
+    };
+    if (prev) await db.update(schema.stockData).set(values)
+      .where(eq(schema.stockData.symbol, s.symbol));
+    else await db.insert(schema.stockData).values(values);
+  }
+  const meta = {
+    fetchedAt: new Date().toISOString(), coverage,
+    totalDeduped: stocks.length,
+    note: "Composición actual de cada índice (sesgo de supervivencia en el backtest).",
+  };
+  await setStore(ctx, "universe", meta);
+  return meta;
+}
+export async function setStore(ctx: Ctx, key: string, value: unknown) {
+  const db = ctx.db();
+  const row = { key, json: JSON.stringify(value), updatedAt: new Date() };
+  const found = await db.select().from(schema.gradientStore)
+    .where(eq(schema.gradientStore.key, key));
+  if (found.length) await db.update(schema.gradientStore).set(row)
+    .where(eq(schema.gradientStore.key, key));
+  else await db.insert(schema.gradientStore).values(row);
+}
+export async function getStore<T>(ctx: Ctx, key: string): Promise<T | null> {
+  const rows = await ctx.db().select().from(schema.gradientStore)
+    .where(eq(schema.gradientStore.key, key));
+  if (!rows.length) return null;
+  try { return JSON.parse(rows[0]?.json ?? "null") as T; } catch { return null; }
+}
+
+// ---------- Precios mensuales por lotes reanudables ----------
+async function fetchYahooMonthly(symbol: string) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}` +
+    `?period1=946684800&period2=${Math.floor(Date.now() / 1000)}&interval=1mo&events=div,splits`;
+  const res = await fetchRetry(url, { headers: UA_BROWSER });
+  if (!res.ok) throw new Error(`Yahoo HTTP ${res.status}`);
+  const j = (await res.json()) as { chart?: { result?: {
+    meta?: { currency?: string }; timestamp?: number[];
+    indicators?: { adjclose?: { adjclose?: (number | null)[] }[];
+      quote?: { close?: (number | null)[] }[] } }[] } };
+  const r = j.chart?.result?.[0];
+  const ts = r?.timestamp ?? [];
+  const closes = r?.indicators?.adjclose?.[0]?.adjclose ??
+    r?.indicators?.quote?.[0]?.close ?? [];
+  const prices: Record<string, number> = {};
+  ts.forEach((t, i) => {
+    const c = closes[i];
+    if (c != null && isFinite(c) && c > 0)
+      prices[new Date(t * 1000).toISOString().slice(0, 7)] = c;
+  });
+  if (Object.keys(prices).length < 24) throw new Error("histórico mensual insuficiente");
+  return { prices, currency: r?.meta?.currency ?? null };
+}
+async function fetchStooqMonthly(symbol: string) {
+  const base = symbol.replace(/\..*$/, "").toLowerCase();
+  const res = await fetch(`https://stooq.com/q/d/l/?s=${base}.us&i=m`,
+    { headers: UA_BROWSER });
+  if (!res.ok) throw new Error(`Stooq HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text.startsWith("Date")) throw new Error("Stooq sin CSV");
+  const prices: Record<string, number> = {};
+  for (const line of text.trim().split("\n").slice(1)) {
+    const p = line.split(",");
+    const close = Number(p[4]);
+    if (p[0] && isFinite(close) && close > 0) prices[p[0].slice(0, 7)] = close;
+  }
+  if (Object.keys(prices).length < 24) throw new Error("Stooq histórico insuficiente");
+  return { prices, currency: "USD" };
+}
+export async function loadPriceBatch(ctx: Ctx, batchSize: number) {
+  const db = ctx.db();
+  const rows = await db.select().from(schema.stockData);
+  const staleBefore = Date.now() - 7 * 24 * 3600 * 1000;
+  const pending = rows.filter((r) =>
+    r.priceStatus !== "ok" || r.updatedAt.getTime() < staleBefore)
+    .slice(0, batchSize);
+  let ok = 0, failed = 0;
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(8, pending.length) }, async () => {
+    while (idx < pending.length) {
+      const row = pending[idx++]; if (!row) continue;
+      try {
+        let data: { prices: Record<string, number>; currency: string | null };
+        try { data = await fetchYahooMonthly(row.symbol); }
+        catch (e) {
+          if (row.symbol.includes(".")) throw e;
+          data = await fetchStooqMonthly(row.symbol);
+        }
+        await db.update(schema.stockData).set({
+          pricesJson: JSON.stringify(data.prices), currency: data.currency,
+          priceStatus: "ok", priceError: null, updatedAt: new Date(),
+        }).where(eq(schema.stockData.symbol, row.symbol));
+        ok++;
+      } catch (e) {
+        failed++;
+        await db.update(schema.stockData).set({
+          priceStatus: "error",
+          priceError: e instanceof Error ? e.message : String(e),
+          updatedAt: new Date(),
+        }).where(eq(schema.stockData.symbol, row.symbol));
+      }
+    }
+  });
+  await Promise.all(workers);
+  const after = await db.select().from(schema.stockData);
+  return {
+    attempted: pending.length, ok, failed,
+    total: after.length,
+    withPrices: after.filter((r) => r.priceStatus === "ok").length,
+    pending: after.filter((r) => r.priceStatus !== "ok").length,
+  };
+}
+
+// ---------- Ratios SEC EDGAR (EE. UU., point-in-time) ----------
+type FactPoint = { end: string; filed: string; val: number; form: string };
+async function cikMap(): Promise<Map<string, number>> {
+  const res = await fetch("https://www.sec.gov/files/company_tickers.json", {
+    headers: { "user-agent": "InversionQuant research@example.com" },
+  });
+  if (!res.ok) throw new Error(`SEC tickers HTTP ${res.status}`);
+  const j = (await res.json()) as Record<string, { cik_str: number; ticker: string }>;
+  return new Map(Object.values(j).map((v) => [v.ticker.toUpperCase(), v.cik_str]));
+}
+function annualSeries(facts: Record<string, unknown>, concept: string): FactPoint[] {
+  const gaap = (facts as { facts?: { "us-gaap"?: Record<string, {
+    units?: Record<string, FactPoint[]> }> } }).facts?.["us-gaap"];
+  const units = gaap?.[concept]?.units ?? {};
+  const pts = Object.values(units).flat()
+    .filter((p) => /10-K|10-Q/.test(p.form) && isFinite(p.val));
+  // Último valor presentado para cada fecha de cierre.
+  const byEnd = new Map<string, FactPoint>();
+  for (const p of pts.sort((a, b) => a.filed.localeCompare(b.filed))) byEnd.set(p.end, p);
+  return [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
+}
+export type FundamentalPoint = {
+  filed: string; roe: number | null; grossMargin: number | null;
+  leverage: number | null; revGrowth: number | null;
+};
+async function fetchFundamentals(cik: number): Promise<FundamentalPoint[]> {
+  const res = await fetch(
+    `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, "0")}.json`,
+    { headers: { "user-agent": "InversionQuant research@example.com" } },
+  );
+  if (!res.ok) throw new Error(`SEC companyfacts HTTP ${res.status}`);
+  const facts = (await res.json()) as Record<string, unknown>;
+  const get = (names: string[]) => {
+    for (const n of names) {
+      const s = annualSeries(facts, n);
+      if (s.length) return s;
+    }
+    return [] as FactPoint[];
+  };
+  const ni = get(["NetIncomeLoss"]);
+  const eqty = get(["StockholdersEquity"]);
+  const rev = get(["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"]);
+  const gross = get(["GrossProfit"]);
+  const liab = get(["Liabilities"]);
+  const at = (series: FactPoint[], end: string) =>
+    [...series].reverse().find((p) => p.end <= end);
+  const ends = [...new Set([...ni, ...rev].map((p) => p.end))].sort();
+  const out: FundamentalPoint[] = [];
+  for (const end of ends) {
+    const n = at(ni, end), e = at(eqty, end), r = at(rev, end),
+      g = at(gross, end), l = at(liab, end);
+    const filed = [n, e, r, g, l].filter(Boolean)
+      .map((p) => p?.filed ?? "").sort().pop() ?? end;
+    const revPrev = rev.filter((p) => p.end < end).pop();
+    out.push({
+      filed,
+      roe: n && e && e.val !== 0 ? n.val / Math.abs(e.val) : null,
+      grossMargin: g && r && r.val !== 0 ? g.val / r.val : null,
+      leverage: l && e && e.val !== 0 ? l.val / Math.abs(e.val) : null,
+      revGrowth: r && revPrev && revPrev.val !== 0 ? r.val / revPrev.val - 1 : null,
+    });
+  }
+  return out.filter((p) => p.roe != null || p.grossMargin != null);
+}
+export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
+  const db = ctx.db();
+  const rows = await db.select().from(schema.stockData);
+  const pending = rows.filter((r) =>
+    !r.symbol.includes(".") && r.fundamentalsJson === "null").slice(0, batchSize);
+  if (!pending.length) return { attempted: 0, ok: 0, failed: 0,
+    withFundamentals: rows.filter((r) => r.fundamentalsJson !== "null" &&
+      r.fundamentalsJson !== "[]").length, total: rows.length };
+  const ciks = await cikMap();
+  let ok = 0, failed = 0;
+  for (const row of pending) {
+    const cik = ciks.get(row.symbol.replace("-", "."));
+    try {
+      if (!cik) throw new Error("sin CIK en SEC EDGAR");
+      const points = await fetchFundamentals(cik);
+      await db.update(schema.stockData).set({
+        fundamentalsJson: JSON.stringify(points), updatedAt: new Date(),
+      }).where(eq(schema.stockData.symbol, row.symbol));
+      ok++;
+    } catch {
+      failed++;
+      await db.update(schema.stockData).set({
+        fundamentalsJson: "[]", updatedAt: new Date(),
+      }).where(eq(schema.stockData.symbol, row.symbol));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const after = await db.select().from(schema.stockData);
+  return {
+    attempted: pending.length, ok, failed, total: after.length,
+    withFundamentals: after.filter((r) => r.fundamentalsJson !== "null" &&
+      r.fundamentalsJson !== "[]").length,
+  };
+}
+export async function universeStatus(ctx: Ctx) {
+  const db = ctx.db();
+  const rows = await db.select().from(schema.stockData);
+  const meta = await getStore<Record<string, unknown>>(ctx, "universe");
+  const byIndex: Record<string, { total: number; withPrices: number }> = {};
+  for (const label of INDEX_LABELS) byIndex[label] = { total: 0, withPrices: 0 };
+  for (const r of rows) {
+    let indices: string[] = [];
+    try { indices = JSON.parse(r.indicesJson) as string[]; } catch { indices = []; }
+    for (const ix of indices) {
+      const entry = byIndex[ix] ?? { total: 0, withPrices: 0 };
+      entry.total++;
+      if (r.priceStatus === "ok") entry.withPrices++;
+      byIndex[ix] = entry;
+    }
+  }
+  return {
+    meta, total: rows.length,
+    withPrices: rows.filter((r) => r.priceStatus === "ok").length,
+    withFundamentals: rows.filter((r) => r.fundamentalsJson !== "null" &&
+      r.fundamentalsJson !== "[]").length,
+    byIndex,
+  };
+}

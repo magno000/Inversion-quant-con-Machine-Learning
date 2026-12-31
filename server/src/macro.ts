@@ -277,7 +277,7 @@ const ALLOCATIONS: Record<string, Record<string, number>> = {
   "Estanflacionario": { GLD: 25, BIL: 35, XLE: 15, USMV: 15, IEF: 10 },
   "Recesivo / desinflacionario": { TLT: 35, IEF: 20, GLD: 15, BIL: 20, USMV: 10 },
 };
-async function fetchMonthlyAsset(symbol: string): Promise<Map<string, number>> {
+export async function fetchMonthlyAsset(symbol: string): Promise<Map<string, number>> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}` +
     `?period1=1136073600&period2=${Math.floor(Date.now() / 1000)}&interval=1mo&events=div,splits`;
   const res = await fetch(url, { headers: UA });
@@ -294,7 +294,7 @@ async function fetchMonthlyAsset(symbol: string): Promise<Map<string, number>> {
   });
   return map;
 }
-function metrics(rets: number[]) {
+export function monthlyMetrics(rets: number[]) {
   const n = rets.length;
   const total = rets.reduce((a, r) => a * (1 + r), 1) - 1;
   const mean = rets.reduce((a, r) => a + r, 0) / Math.max(n, 1);
@@ -454,8 +454,8 @@ export async function macroBacktest(snapshot: Awaited<ReturnType<typeof buildMac
       spy: Math.round(eqSpy * 100) / 100, balanced: Math.round(eqBal * 100) / 100,
       regime: hist[i - 1]?.regime ?? "" });
   }
-  return { curve, metrics: { strategy: metrics(stratRets), spy: metrics(spyRets),
-    balanced6040: metrics(balRets), costBps } };
+  return { curve, metrics: { strategy: monthlyMetrics(stratRets), spy: monthlyMetrics(spyRets),
+    balanced6040: monthlyMetrics(balRets), costBps } };
 }
 
 export async function saveMacro(ctx: Ctx, snapshot: unknown) {

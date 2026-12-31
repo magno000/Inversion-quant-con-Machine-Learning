@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpenText, FlaskConical, Gauge, LineChart } from "lucide-react";
+import { BookOpenText, BrainCircuit, FlaskConical, Gauge, LineChart } from "lucide-react";
 import { api } from "./api";
 import { Panel } from "./Panel";
 import { Lab } from "./Lab";
 import { Methodology } from "./Methodology";
 import { Macro } from "./Macro";
+import { Gradient } from "./Gradient";
 
-type View = "panel" | "macro" | "laboratorio" | "metodologia";
+type View = "panel" | "macro" | "gradient" | "laboratorio" | "metodologia";
 
 const VIEWS: { id: View; label: string; icon: typeof Gauge }[] = [
   { id: "panel", label: "Panel de seguimiento", icon: Gauge },
   { id: "macro", label: "Macro Monitor", icon: LineChart },
+  { id: "gradient", label: "Global Gradiente ML", icon: BrainCircuit },
   { id: "laboratorio", label: "Laboratorio quant", icon: FlaskConical },
   { id: "metodologia", label: "Metodología y fuentes", icon: BookOpenText },
 ];
@@ -28,7 +30,7 @@ export function App() {
       <header className="sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/95 pt-safe backdrop-blur">
         <nav
           aria-label="Usos principales de la aplicación"
-          className="mx-auto grid max-w-6xl grid-cols-2 sm:grid-cols-4 gap-1 px-3 py-2 sm:flex sm:px-4"
+          className="mx-auto grid max-w-6xl grid-cols-2 sm:grid-cols-5 gap-1 px-3 py-2 sm:flex sm:px-4"
         >
           {VIEWS.map((v) => (
             <button
@@ -70,6 +72,7 @@ export function App() {
         )}
         {state.data && view === "panel" && <Panel data={state.data} />}
         {view === "macro" && <Macro />}
+        {view === "gradient" && <Gradient />}
         {state.data && view === "laboratorio" && <Lab data={state.data} />}
         {view === "metodologia" && <Methodology />}
 
