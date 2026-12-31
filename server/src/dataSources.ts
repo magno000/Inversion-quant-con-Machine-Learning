@@ -256,7 +256,7 @@ export async function loadLocalConstituents(index: string): Promise<{ stocks: Co
 }
 
 function xmlValue(xml: string, tag: string): string | null {
-  const match = xml.match(new RegExp("<(?:[A-Za-z0-9_-]+:)?" + tag + "(?:\s[^>]*)?>([\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?" + tag + ">", "i"));
+  const match = xml.match(new RegExp("<(?:[A-Za-z0-9_-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?" + tag + ">", "i"));
   return match?.[1] ? decodeXml(match[1].replace(/<[^>]+>/g, "").trim()) : null;
 }
 
