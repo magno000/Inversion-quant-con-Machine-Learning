@@ -312,42 +312,56 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
       && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
   } catch { /* caché ausente, antigua o dañada */ }
 
-  const maxCandidates = 120;
-  for (const filing of candidates.slice(0, maxCandidates)) {
-    const accession = String(filing.accession).replace(/-/g, "");
-    const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession;
+  // El CIK de iShares Trust contiene cientos de series. Se revisan hasta
+  // 500 fichas pequeñas en lotes de cuatro; solo se descarga el XML de la serie
+  // objetivo. El ritmo se mantiene por debajo del límite SEC de 10 req/s.
+  const maxCandidates = 500;
+  const batchSize = 4;
+  for (let offset = 0; offset < Math.min(candidates.length, maxCandidates); offset += batchSize) {
+    const batch = candidates.slice(offset, offset + batchSize);
+    const results = await Promise.all(batch.map(async (filing) => {
+      try {
+        const accession = String(filing.accession).replace(/-/g, "");
+        const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession;
+        let filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.htm", {
+          headers, signal: AbortSignal.timeout(10000),
+        });
+        if (!filingIndexResponse.ok) {
+          filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.html", {
+            headers, signal: AbortSignal.timeout(10000),
+          });
+        }
+        if (!filingIndexResponse.ok) return null;
+        const filingIndexHtml = await filingIndexResponse.text();
+        if (!filingIndexHtml.includes(seriesName)) return null;
 
-    // La página de detalle identifica la serie antes de descargar el XML de ~MB.
-    let filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.htm", {
-      headers, signal: AbortSignal.timeout(10000),
-    });
-    if (!filingIndexResponse.ok) {
-      filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.html", {
-        headers, signal: AbortSignal.timeout(10000),
-      });
+        const response = await fetch(nportXmlDocumentUrl(baseUrl), {
+          headers, signal: AbortSignal.timeout(15000),
+        });
+        if (!response.ok) return null;
+        const xml = await response.text();
+        const stocks = parseNportXml(xml);
+        if (stocks.length < minimum) return null;
+        return {
+          stocks,
+          cutoffDate: String(filing.report),
+          filed: String(filing.filed),
+          cachedAt: Date.now(),
+        };
+      } catch {
+        // Un filing inaccesible no impide revisar el siguiente.
+        return null;
+      }
+    }));
+    const result = results.find((item) => item !== null);
+    if (result) {
+      await mkdir(cacheDir, { recursive: true });
+      await writeFile(cachePath, JSON.stringify(result), "utf8");
+      return result;
     }
-    if (!filingIndexResponse.ok) continue;
-    const filingIndexHtml = await filingIndexResponse.text();
-    if (!filingIndexHtml.includes(seriesName)) continue;
-
-    // Descarga el documento XML original enlazado por el índice oficial del filing.
-    // No usa la vista HTML renderizada ni endpoints de listado no documentados.
-    const response = await fetch(nportXmlDocumentUrl(baseUrl), {
-      headers, signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok) continue;
-    const xml = await response.text();
-    const stocks = parseNportXml(xml);
-    if (stocks.length < minimum) continue;
-    const result = {
-      stocks,
-      cutoffDate: String(filing.report),
-      filed: String(filing.filed),
-      cachedAt: Date.now(),
-    };
-    await mkdir(cacheDir, { recursive: true });
-    await writeFile(cachePath, JSON.stringify(result), "utf8");
-    return result;
+    if (offset + batchSize < Math.min(candidates.length, maxCandidates)) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
   }
   throw new Error("SEC N-PORT: no se encontró el XML estructurado de " + seriesName
     + " con al menos " + minimum + " tickers explícitos entre los " + maxCandidates
