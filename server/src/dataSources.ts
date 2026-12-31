@@ -27,10 +27,10 @@ const INDEX_FILES: Record<string, string> = {
   "Russell 2000": "russell-2000",
   "Emergentes": "emerging-markets",
 };
-const SEC_CIK = "0001100663";
-const SEC_SERIES: Record<string, string> = {
-  "Russell 3000": "iShares Russell 3000 ETF",
-  "Russell 2000": "iShares Russell 2000 ETF",
+const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string }> = {
+  "Russell 3000": { cik: "0001100663", seriesName: "iShares Russell 3000 ETF" },
+  "Russell 2000": { cik: "0001100663", seriesName: "iShares Russell 2000 ETF" },
+  "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF" },
 };
 
 export function delayDays(from: string | null, to = new Date()): number | null {
@@ -271,14 +271,15 @@ export function minimumConstituentCount(index: string): number {
 }
 
 async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
-  const seriesName = SEC_SERIES[index];
-  if (!seriesName) throw new Error("SEC N-PORT no está configurado para " + index);
+  const fundConfig = SEC_FUND_CONFIG[index];
+  if (!fundConfig) throw new Error("SEC N-PORT no está configurado para " + index);
+  const { cik, seriesName } = fundConfig;
   const minimum = minimumConstituentCount(index);
   const cacheDir = resolve(process.cwd(), "data", "cache");
   const cachePath = join(cacheDir, "sec-nport-" + INDEX_FILES[index] + ".json");
 
   const headers = secRequestHeaders(true);
-  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + SEC_CIK + ".json", {
+  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + cik + ".json", {
     headers, signal: AbortSignal.timeout(15000),
   });
   if (!submissionsResponse.ok) throw new Error("SEC submissions HTTP " + submissionsResponse.status);
@@ -322,7 +323,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     const results = await Promise.all(batch.map(async (filing) => {
       try {
         const accession = String(filing.accession).replace(/-/g, "");
-        const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession;
+        const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" + accession;
         let filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.htm", {
           headers, signal: AbortSignal.timeout(10000),
         });

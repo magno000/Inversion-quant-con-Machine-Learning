@@ -187,6 +187,7 @@ export async function fetchConstituents() {
     ["Emergentes", async () => {
       const result = await withFallback<IndexPayload>([
         { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"), cutoffDate: null, publicationDate: null }) },
+        { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
         { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
       ], (value) => value.stocks.length >= minimumConstituentCount("Emergentes"));
       return { ...result.value, provider: result.provider };

@@ -338,7 +338,7 @@ MIT. Consulta [`LICENSE`](LICENSE).
 La cadena de proveedores se ejecuta por índice:
 
 - **Russell 3000 y Russell 2000:** iShares (primario) → SEC EDGAR Form N-PORT → archivo local.
-- **Emergentes:** iShares (primario) → archivo local.
+- **Emergentes:** iShares (primario) → SEC EDGAR Form N-PORT (iShares, Inc.) → archivo local.
 - Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla.
 
 Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
@@ -347,7 +347,7 @@ Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
 SEC_USER_AGENT=InversionQuant/1.0 contacto@tudominio.com
 ```
 
-La integración consulta los filings públicos NPORT-P del registrante iShares Trust (CIK 0001100663), identifica la serie del ETF y almacena una caché JSON en `data/cache/`. Para cada filing se consulta su ficha pública oficial para comprobar que corresponde a la serie solicitada y se descarga `primary_doc.xml`, el documento estructurado enlazado por SEC; no se procesa `primary_doc.html`, que es una representación renderizada. El resultado solo se acepta si permite extraer al menos 2.000 tickers explícitos para Russell 3000 o 1.000 para Russell 2000. La caché se compara con el último periodo N-PORT publicado y se renueva como máximo cada 24 horas. Si no se alcanza el umbral, continúa con el siguiente fallback. La SEC publica los datos identificables del tercer mes de cada trimestre; el periodo de referencia y la fecha de presentación se muestran por separado. El retraso regulatorio puede llegar a unos 60 días tras el cierre del trimestre. Consulta <https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets>.
+La integración consulta los filings públicos NPORT-P de iShares Trust (CIK 0001100663) para Russell 3000/2000 y de iShares, Inc. (CIK 0000930667) para Emergentes, identifica la serie del ETF y almacena una caché JSON en `data/cache/`. Para cada filing se consulta su ficha pública oficial para comprobar que corresponde a la serie solicitada y se descarga `primary_doc.xml`, el documento estructurado enlazado por SEC; no se procesa `primary_doc.html`, que es una representación renderizada. El resultado solo se acepta si permite extraer al menos 2.000 tickers explícitos para Russell 3000 o 1.000 para Russell 2000. La caché se compara con el último periodo N-PORT publicado y se renueva como máximo cada 24 horas. Si no se alcanza el umbral, continúa con el siguiente fallback. La SEC publica los datos identificables del tercer mes de cada trimestre; el periodo de referencia y la fecha de presentación se muestran por separado. El retraso regulatorio puede llegar a unos 60 días tras el cierre del trimestre. Consulta <https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets>.
 
 Para el fallback manual, crea `data/index-constituents/` y coloca uno de estos ficheros:
 
