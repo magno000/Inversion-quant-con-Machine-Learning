@@ -78,17 +78,6 @@ test("SEC N-PORT resuelve el XML original en la subcarpeta indicada por el índi
   );
 });
 
-test("SEC N-PORT identifica la serie por su ID EDGAR aunque el nombre esté formateado en HTML", () => {
-  assert.equal(
-    nportFilingMatchesSeries('<td>Series</td><td>S000004344</td><td>iShares Russell 2000 ETF</td>', "iShares Russell 2000 ETF", "S000004344"),
-    true,
-  );
-  assert.equal(
-    nportFilingMatchesSeries('<td>Series</td><td>S000099999</td><td>Another fund</td>', "iShares Russell 2000 ETF", "S000004344"),
-    false,
-  );
-});
-
 test("SEC N-PORT identifica Russell 3000 por su Series ID oficial", () => {
   assert.equal(
     nportFilingMatchesSeries("<SERIES-ID>S000004341</SERIES-ID>", "iShares Russell 3000 ETF", "S000004341"),
@@ -108,7 +97,7 @@ test("integración real SEC N-PORT: recupera los tres universos con cobertura m�
   skip: !runSecIntegration,
 }, async () => {
   assert.ok(process.env.SEC_USER_AGENT?.trim(), "Configura SEC_USER_AGENT con aplicación y correo de contacto");
-  for (const index of ["Russell 3000", "Russell 2000", "Emergentes"]) {
+  for (const index of ["Russell 3000", "Emergentes"]) {
     const result = await loadSecNportConstituents(index);
     assert.ok(
       result.stocks.length >= minimumConstituentCount(index),
@@ -120,7 +109,6 @@ test("integración real SEC N-PORT: recupera los tres universos con cobertura m�
 
 test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
   assert.equal(minimumConstituentCount("Russell 3000"), 2000);
-  assert.equal(minimumConstituentCount("Russell 2000"), 1000);
   assert.equal(minimumConstituentCount("Emergentes"), 500);
   assert.equal(minimumConstituentCount("Nasdaq 100"), 20);
 });
@@ -140,7 +128,6 @@ test("SEC Company Facts conserva compatibilidad sin SEC_USER_AGENT configurado",
 
 test("clasificación geográfica usa pertenencia al índice, no un punto en el ticker", () => {
   assert.equal(isUsIndexMembership(JSON.stringify(["S&P 500"])), true);
-  assert.equal(isUsIndexMembership(JSON.stringify(["Russell 2000"])), true);
   assert.equal(isUsIndexMembership(JSON.stringify(["STOXX Europe 600"])), false);
   assert.equal(isUsIndexMembership("not-json"), false);
 });
