@@ -8,6 +8,7 @@ import {
   isUsIndexMembership,
   minimumConstituentCount,
   loadSecNportConstituents,
+  loadEodhdFundamentals,
   nportXmlDocumentUrl,
   nportFilingMatchesSeries,
   parseInlineXbrl,
@@ -226,4 +227,18 @@ test("parser N-PORT normaliza clases estadounidenses para Yahoo Finance", () => 
     <identifiers><ticker value="EXM.B"/></identifiers>
   </invstOrSec></root>`;
   assert.equal(parseNportXml(xml)[0]?.symbol, "EXM-B");
+});
+
+const runEodhdIntegration = Boolean(process.env.EODHD_API_KEY?.trim());
+test("integración real EODHD Fundamentals v1.1: ticker europeo", {
+  skip: !runEodhdIntegration,
+}, async () => {
+  const ticker = process.env.EODHD_TEST_TICKER?.trim() || "SAN.MC";
+  const points = await loadEodhdFundamentals(ticker);
+  assert.ok(points.length > 0, `EODHD no devolvió estados financieros anuales para ${ticker}`);
+  assert.ok(
+    points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null),
+    `EODHD devolvió filas sin ratios utilizables para ${ticker}`,
+  );
+  assert.ok(points.every((point) => point.source === "EODHD"));
 });
