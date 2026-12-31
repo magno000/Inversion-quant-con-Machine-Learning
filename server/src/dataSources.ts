@@ -244,7 +244,7 @@ export function parseNportXml(xml: string): ConstituentRecord[] {
         ticker = value;
       }
     }
-    if (ticker) holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
+    if (ticker) holdings.push({ symbol: ticker.toUpperCase().replace(/\.([A-Z])$/, "-$1"), name: name || ticker, sector: "" });
   }
   return [...new Map(holdings.map((item) => [item.symbol, item])).values()];
 }

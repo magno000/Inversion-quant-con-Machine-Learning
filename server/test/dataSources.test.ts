@@ -165,3 +165,12 @@ test("lee la fecha de corte declarada en la cabecera CSV oficial de iShares", ()
   assert.equal(parseIsharesCutoffDate(csv), "2026-09-21");
   assert.equal(parseIsharesCutoffDate("Ticker,Name\nABC,Example\n"), null);
 });
+
+
+test("parser N-PORT normaliza clases estadounidenses para Yahoo Finance", () => {
+  const xml = `<root><invstOrSec>
+    <name>Example Holdings Class B</name>
+    <identifiers><ticker value="EXM.B"/></identifiers>
+  </invstOrSec></root>`;
+  assert.equal(parseNportXml(xml)[0]?.symbol, "EXM-B");
+});
