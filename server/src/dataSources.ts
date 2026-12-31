@@ -33,6 +33,16 @@ const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string }> = {
   "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF" },
 };
 
+export function parseIsharesCutoffDate(csv: string): string | null {
+  const line = csv.split(/\r?\n/).slice(0, 30)
+    .find((item) => /Fund Holdings as of/i.test(item));
+  if (!line) return null;
+  // Formato del CSV oficial: Fund Holdings as of,"Sep 21, 2026".
+  const value = line.split(",").slice(1).join(",").replace(/^[\s"]+|[\s"]+$/g, "");
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : null;
+}
+
 export function delayDays(from: string | null, to = new Date()): number | null {
   if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return null;
   const date = new Date(from + "T00:00:00Z");

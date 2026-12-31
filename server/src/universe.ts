@@ -7,7 +7,7 @@
 import { eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
-import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
+import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, parseIsharesCutoffDate, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
 
 export type Constituent = {
   symbol: string; name: string; sector: string; index: string;
@@ -117,7 +117,7 @@ async function wikiIbex35(): Promise<Constituent[]> {
 }
 // iShares: holdings públicos en CSV. Si el proveedor devuelve HTML
 // (protección anti-bot), se registra el fallo y la cobertura lo refleja.
-async function isharesHoldings(productId: string, slug: string, file: string, index: string) {
+async function isharesHoldings(productId: string, slug: string, file: string, index: string): Promise<{ stocks: Constituent[]; cutoffDate: string | null }> {
   const url = `https://www.ishares.com/us/products/${productId}/${slug}/1467271812596.ajax` +
     `?fileType=csv&fileName=${file}_holdings&dataType=fund`;
   const res = await fetchRetry(url, { headers: UA_BROWSER });
@@ -156,7 +156,7 @@ async function isharesHoldings(productId: string, slug: string, file: string, in
     });
     void iLoc;
   }
-  return out;
+  return { stocks: out, cutoffDate: parseIsharesCutoffDate(text) };
 }
 
 export async function fetchConstituents() {
@@ -166,7 +166,7 @@ export async function fetchConstituents() {
     ["S&P 500", async () => ({ stocks: await wikiSp500(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Russell 3000", async () => {
       const result = await withFallback<IndexPayload>([
-        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000"), cutoffDate: null, publicationDate: null }) },
+        { name: "iShares", load: async () => { const data = await isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null }; } },
         { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
         { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
       ], (value) => value.stocks.length >= minimumConstituentCount("Russell 3000"));
@@ -174,7 +174,7 @@ export async function fetchConstituents() {
     }],
     ["Russell 2000", async () => {
       const result = await withFallback<IndexPayload>([
-        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000"), cutoffDate: null, publicationDate: null }) },
+        { name: "iShares", load: async () => { const data = await isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null }; } },
         { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
         { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
       ], (value) => value.stocks.length >= minimumConstituentCount("Russell 2000"));
@@ -186,7 +186,7 @@ export async function fetchConstituents() {
     ["Ibex 35", async () => ({ stocks: await wikiIbex35(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Emergentes", async () => {
       const result = await withFallback<IndexPayload>([
-        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"), cutoffDate: null, publicationDate: null }) },
+        { name: "iShares", load: async () => { const data = await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null }; } },
         { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
         { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
       ], (value) => value.stocks.length >= minimumConstituentCount("Emergentes"));

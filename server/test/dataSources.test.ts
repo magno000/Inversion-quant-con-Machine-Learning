@@ -7,6 +7,7 @@ import {
   minimumConstituentCount,
   nportXmlDocumentUrl,
   parseInlineXbrl,
+  parseIsharesCutoffDate,
   parseNportXml,
   secRequestHeaders,
   withFallback,
@@ -153,4 +154,11 @@ test("parser N-PORT ignora derivados y no confunde el ticker de su subyacente", 
   assert.deepEqual(parseNportXml(xml), [
     { symbol: "EXM", name: "Example Corporation", sector: "" },
   ]);
+});
+
+
+test("lee la fecha de corte declarada en la cabecera CSV oficial de iShares", () => {
+  const csv = 'iShares Russell 3000 ETF\nFund Holdings as of,"Sep 21, 2026"\nInception Date,"May 22, 2000"\nTicker,Name,Asset Class\n';
+  assert.equal(parseIsharesCutoffDate(csv), "2026-09-21");
+  assert.equal(parseIsharesCutoffDate("Ticker,Name\nABC,Example\n"), null);
 });
