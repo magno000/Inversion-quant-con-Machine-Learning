@@ -398,7 +398,12 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + cik + ".json", {
     headers, signal: AbortSignal.timeout(15000),
   });
-  if (!submissionsResponse.ok) throw new Error("SEC submissions HTTP " + submissionsResponse.status);
+  if (!submissionsResponse.ok) {
+    if (submissionsResponse.status === 403) {
+      throw new Error("SEC EDGAR HTTP 403 en submissions: acceso bloqueado por la SEC. Comprueba SEC_USER_AGENT (aplicación + contacto), respeta el límite de peticiones y revisa posibles bloqueos temporales por IP. No se debe interpretar este fallo como un universo vacío.");
+    }
+    throw new Error("SEC submissions HTTP " + submissionsResponse.status);
+  }
   const submissions = await submissionsResponse.json() as { filings?: { recent?: Record<string, unknown[]> } };
   const recent = submissions.filings?.recent ?? {};
   const forms = (recent.form ?? []) as string[];
@@ -450,6 +455,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   // index-headers.html contiene SERIES-ID y los metadatos de presentación en
   // una respuesta pequeña; se consulta primero y solo se descarga el XML del
   // filing exacto. Se limita el ritmo a 8 peticiones/segundo (límite SEC: 10).
+  let sec403 = false;
   const maxCandidates = Math.min(candidates.length, 1000);
   const batchSize = 8;
   for (let offset = 0; offset < maxCandidates; offset += batchSize) {
@@ -462,7 +468,10 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         const headerResponse = await fetch(headerUrl, {
           headers, signal: AbortSignal.timeout(8000),
         });
-        if (!headerResponse.ok) return null;
+        if (!headerResponse.ok) {
+          if (headerResponse.status === 403) sec403 = true;
+          return null;
+        }
         const filingHeaders = await headerResponse.text();
         if (!nportFilingMatchesSeries(filingHeaders, seriesName, fundConfig.seriesId)) return null;
 
@@ -483,7 +492,10 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
           const response = await fetch(xmlUrl, {
             headers, signal: AbortSignal.timeout(15000),
           });
-          if (!response.ok) continue;
+          if (!response.ok) {
+            if (response.status === 403) sec403 = true;
+            continue;
+          }
           const xml = await response.text();
           const stocks = parseNportXml(xml);
           if (stocks.length < minimum) continue;
@@ -552,6 +564,9 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         }
       }
     }
+  }
+  if (sec403) {
+    throw new Error("SEC EDGAR HTTP 403 al consultar encabezados o XML de N-PORT. El acceso fue bloqueado; revisa SEC_USER_AGENT, reduce la concurrencia y espera si existe un bloqueo temporal de IP. No se ha descargado ni validado ningún universo SEC. Se continúa con el fallback de archivo local.");
   }
   throw new Error("SEC N-PORT: no se encontró un filing de " + seriesName
     + " con al menos " + minimum + " tickers explícitos entre los " + maxCandidates
