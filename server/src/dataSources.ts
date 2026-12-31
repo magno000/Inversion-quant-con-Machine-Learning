@@ -203,20 +203,33 @@ export function parseNportXml(xml: string): ConstituentRecord[] {
   for (const match of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?invstOrSec\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?invstOrSec>/gi)) {
     const block = match[1] ?? "";
     const name = xmlValue(block, "name") ?? xmlValue(block, "title") ?? "";
-    const tickerMatches = [...block.matchAll(/<(?:[A-Za-z0-9_-]+:)?other\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?other>/gi)];
-    let ticker = "";
-    for (const other of tickerMatches) {
-      const type = xmlValue(other[1] ?? "", "otherIdType") ?? "";
-      const value = xmlValue(other[1] ?? "", "otherId") ?? "";
-      if (/ticker|trading symbol/i.test(type) && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(value)) { ticker = value; break; }
+    // En el XML SEC real el ticker suele ser un elemento vacío con atributo
+    // value: <ticker value="FIX"/>. No es un nodo de texto.
+    const tickerAttribute = block.match(/<(?:[A-Za-z0-9_-]+:)?ticker\b[^>]*\bvalue="([^"]+)"/i)?.[1] ?? "";
+    const tickerText = xmlValue(block, "ticker") ?? "";
+    let ticker = /^[A-Z][A-Z0-9.-]{0,14}$/i.test(tickerAttribute)
+      ? tickerAttribute : tickerText;
+    const otherMatches = [...block.matchAll(/<(?:[A-Za-z0-9_-]+:)?other\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?other>)/gi)];
+    for (const other of otherMatches) {
+      if (ticker) break;
+      const attrs = other[1] ?? "";
+      const body = other[2] ?? "";
+      const type = xmlValue(body, "otherIdType")
+        ?? attrs.match(/\botherDesc="([^"]+)"/i)?.[1]
+        ?? "";
+      const value = xmlValue(body, "otherId")
+        ?? attrs.match(/\bvalue="([^"]+)"/i)?.[1]
+        ?? "";
+      if (/ticker|trading symbol/i.test(type) && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(value)) {
+        ticker = value;
+      }
     }
-    const explicit = xmlValue(block, "ticker") ?? "";
-    if (!ticker && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(explicit)) ticker = explicit;
-    if (ticker) holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
+    if (ticker && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(ticker)) {
+      holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
+    }
   }
   return [...new Map(holdings.map((item) => [item.symbol, item])).values()];
 }
-
 export function secRequestHeaders(requireConfigured = false): Record<string, string> {
   const configured = process.env.SEC_USER_AGENT?.trim();
   if (requireConfigured && !configured) {

@@ -167,7 +167,7 @@ export type UniverseStatus = {
     coverage?: Record<string, { count: number; error: string | null; source: string;
       provider?: string; cutoffDate?: string | null; publicationDate?: string | null; delayDays?: number | null }> } | null;
   total: number; withPrices: number; withFundamentals: number;
-  fundamentalsBySymbol?: { symbol: string; source: string; publicationEstimated: boolean }[];
+  fundamentalsBySymbol?: { symbol: string; source: string; publicationEstimated: boolean; estimatedAvailableFrom: string | null }[];
   byIndex: Record<string, { total: number; withPrices: number }>;
 };
 export type ForestResult = {

@@ -111,3 +111,26 @@ test("parser ESEF acepta namespaces XBRL y descarta hechos dimensionales", () =>
   const facts = parseInlineXbrl(xhtml);
   assert.deepEqual(facts.get("Revenue"), [{ end: "2024-12-31", value: 1250000 }]);
 });
+
+
+test("parser N-PORT lee ticker value en elementos vacíos según el XML SEC real", () => {
+  const xml = `<edgarSubmission>
+    <invstOrSec>
+      <name>Example Corporation</name>
+      <identifiers>
+        <ticker value="EXM"/>
+        <other otherDesc="Internal" value="123456"/>
+      </identifiers>
+    </invstOrSec>
+    <invstOrSec>
+      <name>Second Corporation</name>
+      <identifiers>
+        <other otherDesc="Ticker" value="SEC2"/>
+      </identifiers>
+    </invstOrSec>
+  </edgarSubmission>`;
+  assert.deepEqual(parseNportXml(xml), [
+    { symbol: "EXM", name: "Example Corporation", sector: "" },
+    { symbol: "SEC2", name: "Second Corporation", sector: "" },
+  ]);
+});

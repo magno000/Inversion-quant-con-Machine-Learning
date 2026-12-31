@@ -470,10 +470,13 @@ export async function universeStatus(ctx: Ctx) {
       const points = JSON.parse(row.fundamentalsJson) as FundamentalRecord[] | null;
       if (!Array.isArray(points) || points.length === 0) return [];
       const sources = [...new Set(points.map((point) => point.source ?? "SEC Company Facts"))];
+      const estimatedDates = points.filter((point) => point.publicationEstimated === true)
+        .map((point) => point.filed).sort();
       return [{
         symbol: row.symbol,
         source: sources.join(" / "),
-        publicationEstimated: points.some((point) => point.publicationEstimated === true),
+        publicationEstimated: estimatedDates.length > 0,
+        estimatedAvailableFrom: estimatedDates.at(-1) ?? null,
       }];
     } catch {
       return [];

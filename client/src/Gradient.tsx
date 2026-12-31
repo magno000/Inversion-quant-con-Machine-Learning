@@ -241,7 +241,7 @@ export function Gradient() {
             <p>Empresas con fundamentales: <b>{u.fundamentalsBySymbol?.length ?? u.withFundamentals}</b> · con fecha de publicación estimada: <b>{estimatedFundamentals.length}</b>.</p>
             {estimatedFundamentals.length > 0 && (
               <p className="mt-1 text-[var(--dim)]">
-                Fechas estimadas por empresa (ticker · fuente): {estimatedFundamentals.slice(0, 20).map((item) => item.symbol + " · " + item.source).join("; ")}
+                Fechas estimadas por empresa (ticker · fuente): {estimatedFundamentals.slice(0, 20).map((item) => item.symbol + " · " + item.source + " · desde " + (item.estimatedAvailableFrom ?? "fecha no disponible")).join("; ")}
                 {estimatedFundamentals.length > 20 ? " … y " + (estimatedFundamentals.length - 20) + " más" : ""}
               </p>
             )}
