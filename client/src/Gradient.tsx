@@ -75,6 +75,7 @@ export function Gradient() {
   const g: GradientResult | null = compute.data?.result ?? gradient.data?.result ?? null;
   const f: ForestResult | null = runForest.data?.result ?? forest.data?.result ?? null;
   const u = universe.data?.status;
+  const estimatedFundamentals = u?.fundamentalsBySymbol?.filter((item) => item.publicationEstimated) ?? [];
   const busy = refreshUniverse.isPending || loadPrices.isPending || loadFund.isPending;
 
   return (
@@ -236,6 +237,15 @@ export function Gradient() {
           <p className="mt-3 text-xs text-[var(--dim)]">
             SEC N-PORT publica los datos identificables del tercer mes del trimestre; la fecha de presentación se conserva separada de la fecha de corte. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
           </p>
+          <div className="mt-2 border-t border-[var(--border)] pt-2 text-xs">
+            <p>Empresas con fundamentales: <b>{u.fundamentalsBySymbol?.length ?? u.withFundamentals}</b> · con fecha de publicación estimada: <b>{estimatedFundamentals.length}</b>.</p>
+            {estimatedFundamentals.length > 0 && (
+              <p className="mt-1 text-[var(--dim)]">
+                Fechas estimadas por empresa (ticker · fuente): {estimatedFundamentals.slice(0, 20).map((item) => item.symbol + " · " + item.source).join("; ")}
+                {estimatedFundamentals.length > 20 ? " … y " + (estimatedFundamentals.length - 20) + " más" : ""}
+              </p>
+            )}
+          </div>
         </div>
       )}
       {f && (

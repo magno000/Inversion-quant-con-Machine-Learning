@@ -465,11 +465,25 @@ export async function universeStatus(ctx: Ctx) {
       byIndex[ix] = entry;
     }
   }
+  const fundamentalsBySymbol = rows.flatMap((row) => {
+    try {
+      const points = JSON.parse(row.fundamentalsJson) as FundamentalRecord[] | null;
+      if (!Array.isArray(points) || points.length === 0) return [];
+      const sources = [...new Set(points.map((point) => point.source ?? "SEC Company Facts"))];
+      return [{
+        symbol: row.symbol,
+        source: sources.join(" / "),
+        publicationEstimated: points.some((point) => point.publicationEstimated === true),
+      }];
+    } catch {
+      return [];
+    }
+  }).sort((a, b) => a.symbol.localeCompare(b.symbol));
   return {
     meta, total: rows.length,
     withPrices: rows.filter((r) => r.priceStatus === "ok").length,
-    withFundamentals: rows.filter((r) => r.fundamentalsJson !== "null" &&
-      r.fundamentalsJson !== "[]").length,
+    withFundamentals: fundamentalsBySymbol.length,
+    fundamentalsBySymbol,
     byIndex,
   };
 }
