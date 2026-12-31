@@ -5,10 +5,10 @@ import {
   filterPointInTime,
   isUsIndexMembership,
   minimumConstituentCount,
+  nportXmlDocumentUrl,
   parseInlineXbrl,
   parseNportXml,
   secRequestHeaders,
-  selectNportXmlDocument,
   withFallback,
 } from "../src/dataSources.js";
 
@@ -58,23 +58,13 @@ test("parser N-PORT solo conserva posiciones con identificador de ticker explíc
 });
 
 
-test("SEC N-PORT selecciona el XML estructurado y nunca el HTML renderizado", () => {
-  const document = selectNportXmlDocument([
-    { name: "primary_doc.html", type: "text/html" },
-    { name: "primary_doc.xml", type: "text/xml" },
-    { name: "schema.xsd", type: "text/xml" },
-  ]);
-  assert.equal(document, "primary_doc.xml");
+test("SEC N-PORT descarga el documento XML original, no la vista HTML", () => {
+  assert.equal(
+    nportXmlDocumentUrl("https://www.sec.gov/Archives/edgar/data/1100663/000094040026035008/"),
+    "https://www.sec.gov/Archives/edgar/data/1100663/000094040026035008/primary_doc.xml",
+  );
 });
 
-test("SEC N-PORT no confunde esquemas XSD con documentos XML", () => {
-  const document = selectNportXmlDocument([
-    { name: "primary_doc.html" },
-    { name: "nport_schema.xsd" },
-    { name: "exhibit.xml" },
-  ]);
-  assert.equal(document, "exhibit.xml");
-});
 
 test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
   assert.equal(minimumConstituentCount("Russell 3000"), 2000);

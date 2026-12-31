@@ -228,18 +228,10 @@ export function secRequestHeaders(requireConfigured = false): Record<string, str
   return { "user-agent": userAgent, accept: "application/json, application/xml, text/xml" };
 }
 
-export function selectNportXmlDocument(items: unknown[]): string | null {
-  const names = items.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const name = (item as { name?: unknown }).name;
-    return typeof name === "string" ? [name] : [];
-  });
-  // EDGAR expone primary_doc.html como vista renderizada y primary_doc.xml
-  // como el documento estructurado N-PORT. Nunca se parsea el HTML.
-  return names.find((name) => /^primary_doc\.xml$/i.test(name))
-    ?? names.find((name) => /\.xml$/i.test(name) && !/\.(?:xsd|xml\.xsd)$/i.test(name))
-    ?? null;
+export function nportXmlDocumentUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/$/, "") + "/primary_doc.xml";
 }
+
 
 export function isUsIndexMembership(indicesJson: string): boolean {
   try {
@@ -319,19 +311,9 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     const filingIndexHtml = await filingIndexResponse.text();
     if (!filingIndexHtml.includes(seriesName)) continue;
 
-    // index.json enumera los documentos del filing. Se elige el XML original,
-    // evitando descargar y parsear primary_doc.html (vista XHTML renderizada).
-    const listingResponse = await fetch(baseUrl + "/index.json", {
-      headers, signal: AbortSignal.timeout(10000),
-    });
-    if (!listingResponse.ok) continue;
-    const listing = await listingResponse.json() as {
-      directory?: { item?: unknown[] };
-    };
-    const xmlDocument = selectNportXmlDocument(listing.directory?.item ?? []);
-    if (!xmlDocument) continue;
-
-    const response = await fetch(baseUrl + "/" + encodeURIComponent(xmlDocument), {
+    // Descarga el documento XML original enlazado por el índice oficial del filing.
+    // No usa la vista HTML renderizada ni endpoints de listado no documentados.
+    const response = await fetch(nportXmlDocumentUrl(baseUrl), {
       headers, signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) continue;
