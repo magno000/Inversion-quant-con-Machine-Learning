@@ -164,7 +164,8 @@ export type GradientResult = {
 };
 export type UniverseStatus = {
   meta: { fetchedAt?: string; totalDeduped?: number;
-    coverage?: Record<string, { count: number; error: string | null; source: string }> } | null;
+    coverage?: Record<string, { count: number; error: string | null; source: string;
+      provider?: string; cutoffDate?: string | null; publicationDate?: string | null; delayDays?: number | null }> } | null;
   total: number; withPrices: number; withFundamentals: number;
   byIndex: Record<string, { total: number; withPrices: number }>;
 };
@@ -235,7 +236,7 @@ export type ActionResponses = {
   getUniverseStatus: { status: UniverseStatus };
   refreshUniverse: { meta: unknown };
   loadStockPrices: { progress: Record<string, number> };
-  loadStockFundamentals: { progress: Record<string, number> };
+  loadStockFundamentals: { progress: Record<string, unknown> };
   getForest: { result: ForestResult | null };
   runForest: { result: ForestResult; runId: number | null };
   searchResearch: {

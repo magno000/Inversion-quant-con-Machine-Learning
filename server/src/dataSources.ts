@@ -1,0 +1,420 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { inflateRawSync } from "node:zlib";
+
+export type ConstituentRecord = { symbol: string; name: string; sector: string };
+export type ProviderMetadata = {
+  provider: string;
+  cutoffDate: string | null;
+  publicationDate: string | null;
+  delayDays: number | null;
+  estimatedPublicationDate?: boolean;
+};
+export type FundamentalRecord = {
+  filed: string;
+  roe: number | null;
+  grossMargin: number | null;
+  leverage: number | null;
+  revGrowth: number | null;
+  source?: string;
+  publicationEstimated?: boolean;
+  periodEnd?: string;
+};
+
+const INDEX_FILES: Record<string, string> = {
+  "Russell 3000": "russell-3000",
+  "Russell 2000": "russell-2000",
+  "Emergentes": "emerging-markets",
+};
+const SEC_CIK = "0001100663";
+const SEC_SERIES: Record<string, string> = {
+  "Russell 3000": "iShares Russell 3000 ETF",
+  "Russell 2000": "iShares Russell 2000 ETF",
+};
+
+export function delayDays(from: string | null, to = new Date()): number | null {
+  if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return null;
+  const date = new Date(from + "T00:00:00Z");
+  if (!Number.isFinite(date.getTime())) return null;
+  return Math.max(0, Math.floor((Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate()) - date.getTime()) / 86400000));
+}
+
+export function buildProviderMetadata(provider: string, cutoffDate: string | null, publicationDate: string | null, now = new Date()): ProviderMetadata {
+  return {
+    provider,
+    cutoffDate,
+    publicationDate,
+    delayDays: delayDays(cutoffDate ?? publicationDate, now),
+  };
+}
+
+export async function withFallback<T>(
+  providers: { name: string; load: () => Promise<T> }[],
+  validate: (value: T) => boolean,
+): Promise<{ value: T; provider: string }> {
+  const errors: string[] = [];
+  for (const provider of providers) {
+    try {
+      const value = await provider.load();
+      if (!validate(value)) throw new Error("el proveedor no devolvió datos suficientes");
+      return { value, provider: provider.name };
+    } catch (error) {
+      errors.push(provider.name + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  throw new Error("Ningún proveedor pudo cargar la composición. " + errors.join(" | "));
+}
+
+export function filterPointInTime<T extends { filed: string }>(points: T[], asOf: string): T[] {
+  return points.filter((point) => /^\d{4}-\d{2}-\d{2}$/.test(point.filed) && point.filed <= asOf)
+    .sort((a, b) => a.filed.localeCompare(b.filed));
+}
+
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (ch === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (ch === "," && !quoted) { row.push(cell.trim()); cell = ""; }
+    else if ((ch === "\n" || ch === "\r") && !quoted) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell.trim()); cell = "";
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
+function zipEntries(buffer: Buffer): Map<string, Buffer> {
+  const entries = new Map<string, Buffer>();
+  let eocd = -1;
+  for (let i = Math.max(0, buffer.length - 65557); i <= buffer.length - 22; i++) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) eocd = i;
+  }
+  if (eocd < 0) throw new Error("XLSX inválido: no se encuentra el directorio ZIP");
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  for (let i = 0; i < count; i++) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) throw new Error("XLSX inválido: entrada ZIP dañada");
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString("utf8", offset + 46, offset + 46 + nameLength);
+    const localName = buffer.readUInt16LE(localOffset + 26);
+    const localExtra = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localName + localExtra;
+    const compressed = buffer.subarray(dataStart, dataStart + compressedSize);
+    if (method === 0) entries.set(name, Buffer.from(compressed));
+    else if (method === 8) entries.set(name, inflateRawSync(compressed));
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function columnIndex(reference: string): number {
+  const letters = (reference.match(/^[A-Z]+/i)?.[0] ?? "").toUpperCase();
+  let value = 0;
+  for (const letter of letters) value = value * 26 + letter.charCodeAt(0) - 64;
+  return value - 1;
+}
+
+function parseXlsx(buffer: Buffer): string[][] {
+  const entries = zipEntries(buffer);
+  const sheet = entries.get("xl/worksheets/sheet1.xml");
+  if (!sheet) throw new Error("XLSX sin primera hoja legible");
+  const sharedXml = entries.get("xl/sharedStrings.xml")?.toString("utf8") ?? "";
+  const shared = [...sharedXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)]
+    .map((match) => [...(match[1] ?? "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
+      .map((part) => decodeXml(part[1] ?? "")).join(""));
+  const xml = sheet.toString("utf8");
+  const rows: string[][] = [];
+  for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const cells: string[] = [];
+    for (const cellMatch of (rowMatch[1] ?? "").matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+      const attrs = cellMatch[1] ?? "", body = cellMatch[2] ?? "";
+      const ref = attrs.match(/\br="([A-Z]+\d+)"/i)?.[1] ?? "";
+      const type = attrs.match(/\bt="([^"]+)"/)?.[1] ?? "";
+      const raw = body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ??
+        [...body.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => decodeXml(m[1] ?? "")).join("");
+      const value = type === "s" ? shared[Number(raw)] ?? "" : decodeXml(raw);
+      cells[columnIndex(ref)] = value;
+    }
+    rows.push(cells.map((v) => v ?? ""));
+  }
+  return rows;
+}
+
+function decodeXml(value: string): string {
+  return value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+}
+
+function recordsFromRows(rows: string[][]): ConstituentRecord[] {
+  const headerIndex = rows.findIndex((row) => row.some((cell) => /^(ticker|symbol|ticker symbol)$/i.test(cell.trim())));
+  if (headerIndex < 0) throw new Error("CSV/XLSX: falta columna Ticker o Symbol");
+  const header = (rows[headerIndex] ?? []).map((v) => v.trim().toLowerCase());
+  const tickerCol = header.findIndex((v) => ["ticker", "symbol", "ticker symbol"].includes(v));
+  const nameCol = header.findIndex((v) => ["name", "company", "company name", "issuer"].includes(v));
+  const sectorCol = header.findIndex((v) => v === "sector" || v === "gics sector");
+  return rows.slice(headerIndex + 1).map((row) => ({
+    symbol: (row[tickerCol] ?? "").trim().toUpperCase(),
+    name: (row[nameCol] ?? row[tickerCol] ?? "").trim(),
+    sector: (row[sectorCol] ?? "").trim(),
+  })).filter((row) => /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(row.symbol));
+}
+
+export async function loadLocalConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string | null }> {
+  const slug = INDEX_FILES[index];
+  if (!slug) throw new Error("No hay archivo local configurado para " + index);
+  const dir = resolve(process.cwd(), "data", "index-constituents");
+  for (const extension of [".csv", ".xlsx"]) {
+    const path = join(dir, slug + extension);
+    if (!existsSync(path)) continue;
+    const buffer = await readFile(path);
+    const rows = extension === ".csv" ? parseCsv(buffer.toString("utf8")) : parseXlsx(buffer);
+    const headerIndex = rows.findIndex((row) => row.some((cell) => /^(ticker|symbol|ticker symbol)$/i.test(cell.trim())));
+    const header = (rows[headerIndex] ?? []).map((value) => value.trim().toLowerCase());
+    const dateColumn = header.findIndex((value) => ["as_of", "as of", "cutoff_date", "date"].includes(value));
+    const dates = dateColumn < 0 ? [] : rows.slice(headerIndex + 1).map((row) => row[dateColumn] ?? "")
+      .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value));
+    return { stocks: recordsFromRows(rows), cutoffDate: dates.sort().at(-1) ?? null };
+  }
+  throw new Error("No existe data/index-constituents/" + slug + ".csv ni .xlsx");
+}
+
+function xmlValue(xml: string, tag: string): string | null {
+  const match = xml.match(new RegExp("<(?:[A-Za-z0-9_-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?" + tag + ">", "i"));
+  return match?.[1] ? decodeXml(match[1].replace(/<[^>]+>/g, "").trim()) : null;
+}
+
+export function parseNportXml(xml: string): ConstituentRecord[] {
+  const holdings: ConstituentRecord[] = [];
+  for (const match of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?invstOrSec\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?invstOrSec>/gi)) {
+    const block = match[1] ?? "";
+    const name = xmlValue(block, "name") ?? xmlValue(block, "title") ?? "";
+    const tickerMatches = [...block.matchAll(/<(?:[A-Za-z0-9_-]+:)?other\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?other>/gi)];
+    let ticker = "";
+    for (const other of tickerMatches) {
+      const type = xmlValue(other[1] ?? "", "otherIdType") ?? "";
+      const value = xmlValue(other[1] ?? "", "otherId") ?? "";
+      if (/ticker|trading symbol/i.test(type) && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(value)) { ticker = value; break; }
+    }
+    const explicit = xmlValue(block, "ticker") ?? "";
+    if (!ticker && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(explicit)) ticker = explicit;
+    if (ticker) holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
+  }
+  return [...new Map(holdings.map((item) => [item.symbol, item])).values()];
+}
+
+export function secRequestHeaders(): Record<string, string> {
+  const userAgent = process.env.SEC_USER_AGENT?.trim();
+  if (!userAgent) throw new Error("SEC_USER_AGENT es obligatorio para consultar SEC EDGAR. Configura un nombre de aplicación y correo de contacto.");
+  return { "user-agent": userAgent, accept: "application/json, application/xml, text/xml" };
+}
+
+async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
+  const seriesName = SEC_SERIES[index];
+  if (!seriesName) throw new Error("SEC N-PORT no está configurado para " + index);
+  const cacheDir = resolve(process.cwd(), "data", "cache");
+  const cachePath = join(cacheDir, "sec-nport-" + INDEX_FILES[index] + ".json");
+  try {
+    const cached = JSON.parse(await readFile(cachePath, "utf8")) as { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number };
+    if (Date.now() - cached.cachedAt < 90 * 86400000 && cached.stocks.length >= 20) return cached;
+  } catch { /* caché ausente o dañada: se consulta SEC */ }
+
+  const headers = secRequestHeaders();
+  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + SEC_CIK + ".json", { headers, signal: AbortSignal.timeout(30000) });
+  if (!submissionsResponse.ok) throw new Error("SEC submissions HTTP " + submissionsResponse.status);
+  const submissions = await submissionsResponse.json() as { filings?: { recent?: Record<string, unknown[]> } };
+  const recent = submissions.filings?.recent ?? {};
+  const forms = (recent.form ?? []) as string[];
+  const accessions = (recent.accessionNumber ?? []) as string[];
+  const dates = (recent.filingDate ?? []) as string[];
+  const reports = (recent.reportDate ?? []) as string[];
+  const documents = (recent.primaryDocument ?? []) as string[];
+  const candidates = forms.map((form, i) => ({ form, accession: accessions[i], filed: dates[i], report: reports[i], document: documents[i] }))
+    .filter((entry) => entry.form === "NPORT-P" && entry.accession && entry.filed && entry.report && entry.document)
+    .sort((a, b) => String(b.filed).localeCompare(String(a.filed))).slice(0, 100);
+  for (const filing of candidates) {
+    const accession = String(filing.accession).replace(/-/g, "");
+    const url = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession + "/" + filing.document;
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+    if (!response.ok) continue;
+    const xml = await response.text();
+    if (!xml.includes(seriesName)) continue;
+    const stocks = parseNportXml(xml);
+    if (stocks.length < 20) continue;
+    const result = { stocks, cutoffDate: String(filing.report), filed: String(filing.filed), cachedAt: Date.now() };
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(cachePath, JSON.stringify(result), "utf8");
+    return result;
+  }
+  throw new Error("SEC N-PORT no devolvió al menos 20 tickers identificables para " + seriesName + "; usa el archivo local CSV/XLSX como último fallback.");
+}
+
+export async function loadSecNportConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
+  return secNport(index);
+}
+
+function parseInlineXbrl(xml: string): Map<string, { end: string; value: number }[]> {
+  const contexts = new Map<string, string>();
+  for (const match of xml.matchAll(/<context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/context>/gi)) {
+    const end = match[2]?.match(/<(?:endDate|instant)>(\d{4}-\d{2}-\d{2})<\/(?:endDate|instant)>/i)?.[1];
+    if (end) contexts.set(match[1] ?? "", end);
+  }
+  const facts = new Map<string, { end: string; value: number }[]>();
+  for (const match of xml.matchAll(/<(?:ix:)?nonfraction\b([^>]*)>([\s\S]*?)<\/(?:ix:)?nonfraction>/gi)) {
+    const attrs = match[1] ?? "", context = attrs.match(/\bcontextRef="([^"]+)"/)?.[1] ?? "";
+    const name = attrs.match(/\bname="([^"]+)"/)?.[1]?.split(":").pop() ?? "";
+    const end = contexts.get(context);
+    const value = Number(decodeXml((match[2] ?? "").replace(/<[^>]+>/g, "").trim()).replace(/,/g, ""));
+    if (!name || !end || !Number.isFinite(value)) continue;
+    const scale = Number(attrs.match(/\bscale="(-?\d+)"/)?.[1] ?? 0);
+    const sign = attrs.match(/\bsign="(-)"/)?.[1] ? -1 : 1;
+    const list = facts.get(name) ?? [];
+    list.push({ end, value: sign * value * Math.pow(10, scale) });
+    facts.set(name, list);
+  }
+  return facts;
+}
+
+function firstFact(facts: Map<string, { end: string; value: number }[]>, names: string[], end: string): number | null {
+  for (const name of names) {
+    const point = (facts.get(name) ?? []).filter((item) => item.end === end).at(-1);
+    if (point) return point.value;
+  }
+  return null;
+}
+
+export async function loadEsefFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+  const mapPath = resolve(process.cwd(), "data", "esef", "lei-map.json");
+  const mapping = JSON.parse(await readFile(mapPath, "utf8")) as Record<string, string>;
+  const lei = mapping[ticker.toUpperCase()];
+  if (!lei || !/^[A-Z0-9]{20}$/.test(lei)) throw new Error("No hay LEI válido para " + ticker + " en data/esef/lei-map.json");
+  const base = resolve(process.cwd(), "data", "esef");
+  const leiPath = join(base, lei);
+  let reports: string[] = [];
+  if (existsSync(leiPath) && (await stat(leiPath)).isDirectory()) {
+    reports = (await readdir(leiPath)).filter((file) => /\.(xhtml|xml)$/i.test(file)).map((file) => join(leiPath, file));
+  } else {
+    reports = [join(base, lei + ".xhtml"), join(base, lei + ".xml")].filter(existsSync);
+  }
+  if (!reports.length) throw new Error("No hay informes ESEF locales para el LEI " + lei);
+  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 120) || 120);
+  const points: FundamentalRecord[] = [];
+  for (const xmlPath of reports.sort()) {
+    const xml = await readFile(xmlPath, "utf8");
+    const metadataCandidates = [
+      join(dirname(xmlPath), basename(xmlPath) + ".meta.json"),
+      join(dirname(xmlPath), basename(xmlPath).replace(/\.(xhtml|xml)$/i, ".meta.json")),
+      join(base, lei + ".meta.json"),
+    ];
+    let publishedAt: string | null = null;
+    for (const metadataPath of metadataCandidates) {
+      try {
+        const metadata = JSON.parse(await readFile(metadataPath, "utf8")) as { publishedAt?: string };
+        if (metadata.publishedAt && /^\d{4}-\d{2}-\d{2}$/.test(metadata.publishedAt)) {
+          publishedAt = metadata.publishedAt;
+          break;
+        }
+      } catch { /* prueba el siguiente metadato */ }
+    }
+    const facts = parseInlineXbrl(xml);
+    const revenueNames = ["Revenue", "RevenueFromContractsWithCustomers", "RevenueFromContractWithCustomerExcludingAssessedTax", "Turnover"];
+    const netIncomeNames = ["ProfitLoss", "ProfitLossFromContinuingOperations"];
+    const equityNames = ["Equity", "EquityAttributableToOwnersOfParent"];
+    const grossNames = ["GrossProfit"];
+    const liabilityNames = ["Liabilities"];
+    const ends = [...new Set([...facts.values()].flat().map((item) => item.end))].sort();
+    for (const periodEnd of ends) {
+      const revenue = firstFact(facts, revenueNames, periodEnd);
+      const netIncome = firstFact(facts, netIncomeNames, periodEnd);
+      const equity = firstFact(facts, equityNames, periodEnd);
+      const gross = firstFact(facts, grossNames, periodEnd);
+      const liabilities = firstFact(facts, liabilityNames, periodEnd);
+      if (revenue == null && netIncome == null) continue;
+      const filed = publishedAt ?? new Date(new Date(periodEnd + "T00:00:00Z").getTime() + lag * 86400000).toISOString().slice(0, 10);
+      const previousRevenue = ends.filter((value) => value < periodEnd)
+        .map((value) => firstFact(facts, revenueNames, value)).filter((value): value is number => value != null).at(-1);
+      points.push({
+        filed, periodEnd, source: "ESEF/XBRL", publicationEstimated: !publishedAt,
+        roe: netIncome != null && equity ? netIncome / Math.abs(equity) : null,
+        grossMargin: gross != null && revenue ? gross / revenue : null,
+        leverage: liabilities != null && equity ? liabilities / Math.abs(equity) : null,
+        revGrowth: revenue != null && previousRevenue ? revenue / previousRevenue - 1 : null,
+      });
+    }
+  }
+  return [...new Map(points.map((point) => [point.periodEnd + ":" + point.filed, point])).values()]
+    .sort((a, b) => a.filed.localeCompare(b.filed));
+}
+
+export async function loadEodhdFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+  const key = process.env.EODHD_API_KEY?.trim();
+  if (!key) throw new Error("EODHD_API_KEY no configurada");
+  const url = new URL("https://eodhd.com/api/v1.1/fundamentals/" + encodeURIComponent(ticker));
+  url.searchParams.set("api_token", key);
+  url.searchParams.set("fmt", "json");
+  url.searchParams.set("filter", "Financials::Income_Statement::yearly,Financials::Balance_Sheet::yearly");
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error("EODHD Fundamentals HTTP " + response.status);
+  const json = await response.json() as Record<string, unknown>;
+  const financials = json.Financials as Record<string, unknown> | undefined;
+  const income = financials?.Income_Statement as Record<string, unknown> | undefined;
+  const balance = financials?.Balance_Sheet as Record<string, unknown> | undefined;
+  const yearlyIncome = (income?.yearly ?? {}) as Record<string, Record<string, unknown>>;
+  const yearlyBalance = (balance?.yearly ?? {}) as Record<string, Record<string, unknown>>;
+  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 120) || 120);
+  const result: FundamentalRecord[] = [];
+  for (const periodEnd of Object.keys(yearlyIncome).sort()) {
+    const inc = yearlyIncome[periodEnd] ?? {};
+    const bal = yearlyBalance[periodEnd] ?? {};
+    const publication = String(inc.filing_date ?? bal.filing_date ?? "");
+    const exact = /^\d{4}-\d{2}-\d{2}$/.test(publication);
+    const filed = exact ? publication : new Date(new Date(periodEnd + "T00:00:00Z").getTime() + lag * 86400000).toISOString().slice(0, 10);
+    const num = (value: unknown) => value == null || value === "" ? null : Number(value);
+    const revenue = num(inc.totalRevenue ?? inc.revenue);
+    const gross = num(inc.grossProfit);
+    const netIncome = num(inc.netIncome);
+    const equity = num(bal.totalStockholderEquity ?? bal.totalShareholderEquity);
+    const liabilities = num(bal.totalLiab ?? bal.totalLiabilities);
+    const previousDates = Object.keys(yearlyIncome).filter((d) => d < periodEnd).sort();
+    const previousRevenue = previousDates.length ? num(yearlyIncome[previousDates.at(-1) ?? ""]?.totalRevenue ?? yearlyIncome[previousDates.at(-1) ?? ""]?.revenue) : null;
+    result.push({
+      filed, periodEnd, source: "EODHD",
+      publicationEstimated: !exact,
+      roe: netIncome != null && equity ? netIncome / Math.abs(equity) : null,
+      grossMargin: gross != null && revenue ? gross / revenue : null,
+      leverage: liabilities != null && equity ? liabilities / Math.abs(equity) : null,
+      revGrowth: revenue != null && previousRevenue ? revenue / previousRevenue - 1 : null,
+    });
+  }
+  return result;
+}
+
+export async function loadNonUsFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+  const providers = [
+    { name: "ESEF/XBRL", load: () => loadEsefFundamentals(ticker) },
+    ...(process.env.EODHD_API_KEY?.trim() ? [{ name: "EODHD", load: () => loadEodhdFundamentals(ticker) }] : []),
+  ];
+  const errors: string[] = [];
+  for (const provider of providers) {
+    try {
+      const points = await provider.load();
+      const usable = points.filter((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null);
+      if (usable.length) return filterPointInTime(usable, new Date().toISOString().slice(0, 10));
+    } catch (error) {
+      errors.push(provider.name + ": " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  throw new Error(errors.join(" | ") || "No hay fundamentales no estadounidenses disponibles");
+}

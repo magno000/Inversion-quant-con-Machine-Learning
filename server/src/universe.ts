@@ -7,6 +7,7 @@
 import { eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
+import { buildProviderMetadata, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
 
 export type Constituent = {
   symbol: string; name: string; sector: string; index: string;
@@ -159,40 +160,58 @@ async function isharesHoldings(productId: string, slug: string, file: string, in
 }
 
 export async function fetchConstituents() {
-  const jobs: [string, () => Promise<Constituent[]>][] = [
-    ["S&P 500", wikiSp500],
-    ["Russell 3000", () => isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000")],
-    ["Russell 2000", () => isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000")],
-    ["Nasdaq 100", wikiNasdaq100],
-    ["EuroStoxx 50", wikiEuroStoxx50],
-    ["STOXX Europe 600", wikiStoxx600],
-    ["Ibex 35", wikiIbex35],
-    ["Emergentes", () => isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes")],
+  type IndexResult = { stocks: Constituent[]; provider: string; cutoffDate: string | null; publicationDate: string | null };
+  const jobs: [string, () => Promise<IndexResult>][] = [
+    ["S&P 500", async () => ({ stocks: await wikiSp500(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
+    ["Russell 3000", async () => {
+      const result = await withFallback([
+        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000"), cutoffDate: null, publicationDate: null }) },
+        { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
+      ], (value) => value.stocks.length >= 20);
+      return { ...result.value, provider: result.provider };
+    }],
+    ["Russell 2000", async () => {
+      const result = await withFallback([
+        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000"), cutoffDate: null, publicationDate: null }) },
+        { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
+      ], (value) => value.stocks.length >= 20);
+      return { ...result.value, provider: result.provider };
+    }],
+    ["Nasdaq 100", async () => ({ stocks: await wikiNasdaq100(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
+    ["EuroStoxx 50", async () => ({ stocks: await wikiEuroStoxx50(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
+    ["STOXX Europe 600", async () => ({ stocks: await wikiStoxx600(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
+    ["Ibex 35", async () => ({ stocks: await wikiIbex35(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
+    ["Emergentes", async () => {
+      const result = await withFallback([
+        { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"), cutoffDate: null, publicationDate: null }) },
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
+      ], (value) => value.stocks.length >= 20);
+      return { ...result.value, provider: result.provider };
+    }],
   ];
-  const coverage: Record<string, { count: number; error: string | null; source: string }> = {};
+  const coverage: Record<string, { count: number; error: string | null; source: string; provider: string; cutoffDate: string | null; publicationDate: string | null; delayDays: number | null }> = {};
   const merged = new Map<string, { symbol: string; name: string; sector: string; indices: Set<string> }>();
   for (const [label, fn] of jobs) {
     try {
-      const list = await fn();
-      if (list.length < 20) throw new Error(`solo ${list.length} constituyentes parseados`);
-      coverage[label] = {
-        count: list.length, error: null,
-        source: label.startsWith("Russell") || label === "Emergentes"
-          ? "iShares holdings públicos" : "Wikipedia (constituyentes)",
-      };
-      for (const c of list) {
-        if (!c.symbol) continue;
-        const cur = merged.get(c.symbol) ??
-          { symbol: c.symbol, name: c.name, sector: c.sector, indices: new Set<string>() };
-        cur.indices.add(c.index);
-        if (!cur.name && c.name) cur.name = c.name;
-        if (!cur.sector && c.sector) cur.sector = c.sector;
-        merged.set(c.symbol, cur);
+      const result = await fn();
+      if (result.stocks.length < 20) throw new Error("solo " + result.stocks.length + " constituyentes parseados");
+      const metadata = buildProviderMetadata(result.provider, result.cutoffDate, result.publicationDate);
+      coverage[label] = { count: result.stocks.length, error: null, source: result.provider,
+        provider: result.provider, cutoffDate: result.cutoffDate, publicationDate: result.publicationDate,
+        delayDays: metadata.delayDays };
+      for (const item of result.stocks) {
+        if (!item.symbol) continue;
+        const cur = merged.get(item.symbol) ?? { symbol: item.symbol, name: item.name, sector: item.sector, indices: new Set<string>() };
+        cur.indices.add(label);
+        if (!cur.name && item.name) cur.name = item.name;
+        if (!cur.sector && item.sector) cur.sector = item.sector;
+        merged.set(item.symbol, cur);
       }
-    } catch (e) {
-      coverage[label] = { count: 0, source: label.startsWith("Russell") || label === "Emergentes"
-        ? "iShares holdings públicos" : "Wikipedia (constituyentes)",
-        error: e instanceof Error ? e.message : String(e) };
+    } catch (error) {
+      coverage[label] = { count: 0, error: error instanceof Error ? error.message : String(error),
+        source: "Sin datos", provider: "Sin datos", cutoffDate: null, publicationDate: null, delayDays: null };
     }
     await new Promise((r) => setTimeout(r, 600));
   }
@@ -327,7 +346,7 @@ export async function loadPriceBatch(ctx: Ctx, batchSize: number) {
 type FactPoint = { end: string; filed: string; val: number; form: string };
 async function cikMap(): Promise<Map<string, number>> {
   const res = await fetch("https://www.sec.gov/files/company_tickers.json", {
-    headers: { "user-agent": "InversionQuant research@example.com" },
+    headers: secRequestHeaders(),
   });
   if (!res.ok) throw new Error(`SEC tickers HTTP ${res.status}`);
   const j = (await res.json()) as Record<string, { cik_str: number; ticker: string }>;
@@ -344,14 +363,11 @@ function annualSeries(facts: Record<string, unknown>, concept: string): FactPoin
   for (const p of pts.sort((a, b) => a.filed.localeCompare(b.filed))) byEnd.set(p.end, p);
   return [...byEnd.values()].sort((a, b) => a.end.localeCompare(b.end));
 }
-export type FundamentalPoint = {
-  filed: string; roe: number | null; grossMargin: number | null;
-  leverage: number | null; revGrowth: number | null;
-};
+export type FundamentalPoint = FundamentalRecord;
 async function fetchFundamentals(cik: number): Promise<FundamentalPoint[]> {
   const res = await fetch(
     `https://data.sec.gov/api/xbrl/companyfacts/CIK${String(cik).padStart(10, "0")}.json`,
-    { headers: { "user-agent": "InversionQuant research@example.com" } },
+    { headers: secRequestHeaders() },
   );
   if (!res.ok) throw new Error(`SEC companyfacts HTTP ${res.status}`);
   const facts = (await res.json()) as Record<string, unknown>;
@@ -390,22 +406,34 @@ async function fetchFundamentals(cik: number): Promise<FundamentalPoint[]> {
 export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
-  const pending = rows.filter((r) =>
-    !r.symbol.includes(".") && r.fundamentalsJson === "null").slice(0, batchSize);
+  const pending = rows.filter((row) => row.fundamentalsJson === "null").slice(0, batchSize);
   if (!pending.length) return { attempted: 0, ok: 0, failed: 0,
-    withFundamentals: rows.filter((r) => r.fundamentalsJson !== "null" &&
-      r.fundamentalsJson !== "[]").length, total: rows.length };
-  const ciks = await cikMap();
-  let ok = 0, failed = 0;
+    withFundamentals: rows.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
+    total: rows.length, sources: {}, estimatedPublicationDates: 0 };
+  const usPending = pending.some((row) => !row.symbol.includes("."));
+  const ciks = usPending ? await cikMap() : new Map<string, number>();
+  let ok = 0, failed = 0, estimatedPublicationDates = 0;
+  const sources: Record<string, number> = {};
   for (const row of pending) {
-    const cik = ciks.get(row.symbol.replace("-", "."));
     try {
-      if (!cik) throw new Error("sin CIK en SEC EDGAR");
-      const points = await fetchFundamentals(cik);
+      let points: FundamentalPoint[];
+      if (row.symbol.includes(".")) {
+        points = await loadNonUsFundamentals(row.symbol);
+      } else {
+        const cik = ciks.get(row.symbol.replace("-", "."));
+        if (!cik) throw new Error("sin CIK en SEC EDGAR");
+        points = await fetchFundamentals(cik);
+        points = points.map((point) => ({ ...point, source: "SEC Company Facts", publicationEstimated: false }));
+      }
       await db.update(schema.stockData).set({
         fundamentalsJson: JSON.stringify(points), updatedAt: new Date(),
       }).where(eq(schema.stockData.symbol, row.symbol));
       ok++;
+      for (const point of points) {
+        const source = point.source ?? "SEC Company Facts";
+        sources[source] = (sources[source] ?? 0) + 1;
+        if (point.publicationEstimated) estimatedPublicationDates++;
+      }
     } catch {
       failed++;
       await db.update(schema.stockData).set({
@@ -416,9 +444,8 @@ export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
   }
   const after = await db.select().from(schema.stockData);
   return {
-    attempted: pending.length, ok, failed, total: after.length,
-    withFundamentals: after.filter((r) => r.fundamentalsJson !== "null" &&
-      r.fundamentalsJson !== "[]").length,
+    attempted: pending.length, ok, failed, total: after.length, sources, estimatedPublicationDates,
+    withFundamentals: after.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
   };
 }
 export async function universeStatus(ctx: Ctx) {

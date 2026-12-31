@@ -180,7 +180,7 @@ export function Gradient() {
       <p className="text-sm text-[var(--dim)]">
         Universo: S&amp;P 500, Russell 3000, Russell 2000, Nasdaq 100, EuroStoxx 50,
         STOXX Europe 600, Ibex 35 y emergentes, deduplicado. Carga por lotes reanudable:
-        constituyentes, precios mensuales y ratios SEC EDGAR.
+        constituyentes, precios mensuales y ratios point-in-time: SEC EDGAR para EE. UU. y ESEF/XBRL o EODHD opcional fuera de EE. UU.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
         <button type="button" className={btn} disabled={busy} onClick={() => refreshUniverse.mutate()}>
@@ -192,7 +192,7 @@ export function Gradient() {
           {loadPrices.isPending ? "Cargando precios…" : "2. Cargar lote de precios"}
         </button>
         <button type="button" className={btn} disabled={busy} onClick={() => loadFund.mutate()}>
-          {loadFund.isPending ? "Cargando ratios…" : "3. Cargar lote ratios SEC"}
+          {loadFund.isPending ? "Cargando fundamentales…" : "3. Cargar lote de fundamentales"}
         </button>
         <button type="button" className={btn} disabled={runForest.isPending}
           onClick={() => runForest.mutate(false)}>
@@ -206,20 +206,36 @@ export function Gradient() {
           {String(refreshUniverse.error ?? loadPrices.error ?? loadFund.error ?? runForest.error)}
         </p>
       )}
+      {loadFund.data?.progress && (
+        <p className="mt-2 text-xs text-[var(--dim)]">
+          Fuentes de fundamentales en el último lote: {JSON.stringify(loadFund.data.progress.sources ?? {})}.
+          Datos sin fecha exacta de publicación: {String(loadFund.data.progress.estimatedPublicationDates ?? 0)}.
+          En esos casos se aplica un retardo conservador anti-look-ahead.
+        </p>
+      )}
       {u && (
         <div className={`mt-4 ${card}`}>
           <p className="text-sm">
             Universo deduplicado: <b>{u.total}</b> acciones · con precios mensuales:{" "}
-            <b>{u.withPrices}</b> · con ratios SEC: <b>{u.withFundamentals}</b>
+            <b>{u.withPrices}</b> · con fundamentales: <b>{u.withFundamentals}</b>
           </p>
-          <div className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
-            {Object.entries(u.byIndex).map(([label, v]) => (
-              <p key={label}>{label}: {v.withPrices}/{v.total} con precios
-                {u.meta?.coverage?.[label]?.error
-                  ? <span className="text-[var(--coral)]"> · {u.meta.coverage[label]?.error}</span> : null}
-              </p>
-            ))}
+          <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
+            {Object.entries(u.byIndex).map(([label, v]) => {
+              const coverage = u.meta?.coverage?.[label];
+              return (
+                <div key={label} className="border-t border-[var(--border)] pt-2">
+                  <p><b>{label}</b>: {v.withPrices}/{v.total} con precios · proveedor: {coverage?.provider ?? coverage?.source ?? "—"}</p>
+                  <p className="text-xs text-[var(--dim)]">
+                    Fecha de corte: {coverage?.cutoffDate ?? "no informada"} · publicación: {coverage?.publicationDate ?? "no informada"} · retardo: {coverage?.delayDays == null ? "no calculable" : coverage.delayDays + " días"}
+                  </p>
+                  {coverage?.error ? <p className="text-xs text-[var(--coral)]">{coverage.error}</p> : null}
+                </div>
+              );
+            })}
           </div>
+          <p className="mt-3 text-xs text-[var(--dim)]">
+            SEC N-PORT publica los datos identificables del tercer mes del trimestre; la fecha de presentación se conserva separada de la fecha de corte. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
+          </p>
         </div>
       )}
       {f && (

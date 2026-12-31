@@ -37,9 +37,9 @@ Pestaña con los cuatro pilares descritos por José Suárez-Lledó para Global G
 1. **Tendencia medio plazo por EMF**: Entorno Macro-Financiero mensual de 7 factores (los 5 compuestos del Macro Monitor más momentum de 6 meses de crecimiento e inflación), meses históricos similares por KNN/distancia euclídea con embargo anti-fugas de 12 meses, clustering k-means y selección de ETF por desempeño posterior en meses similares ponderado por cercanía. Defectos: 20 vecinos, 6 clusters, 6 activos, coste 10 pb.
 2. **Hierarchical Risk Parity**: HRP clásico de López de Prado sobre los seleccionados (correlación mensual, distancia √(0,5·(1−ρ)), clustering jerárquico, cuasi-diagonalización y bisección recursiva de varianza inversa), ventana de 36 meses y límite de peso del 40 % por defecto, comparado con equiponderado e inversa de volatilidad (VaR, volatilidad, caída máxima).
 3. **Liquidez por probabilidad de mercado**: regresión logística L2 mensual de P(retorno S&P 500 > 0) con 11 variables (7 EMF + tendencia/volatilidad del SPY), walk-forward con recalibración Platt; curva configurable con defecto 70 % invertido si P≤25 % y 95 % si P≥50 %, resto en BIL sobre la cartera HRP. Muestra calibración, AUC/Brier y si el peor mes del backtest cumple el objetivo de caída mensual ≤18-20 % (sin garantizarlo).
-4. **Random Forest corto plazo sobre acciones**: universo S&P 500, Russell 3000, Russell 2000, Nasdaq 100, EuroStoxx 50, STOXX Europe 600, Ibex 35 y mercados emergentes, deduplicado con pertenencia por índice. Constituyentes de Wikipedia y holdings públicos de iShares (Russell/EM), precios mensuales Yahoo Finance/Stooq y ratios financieros EE. UU. de SEC EDGAR point-in-time por fecha de presentación, todo sin clave y con carga por lotes reanudable desde la interfaz. Random Forest propio (23 variables de mercado y ratios, historia mínima 6 años configurable) con optimización bayesiana GP-EI de hiperparámetros solo dentro de la ventana de entrenamiento, reentrenamiento anual walk-forward con purga, recalibración Platt, ranking top-50 por probabilidad de retorno positivo y backtest top-20 mensual con costes frente a SPY y 60/40, guardable en el laboratorio con ficha de modelo. El entrenamiento completo puede tardar varios minutos.
+4. **Random Forest corto plazo sobre acciones**: universo S&P 500, Russell 3000, Russell 2000, Nasdaq 100, EuroStoxx 50, STOXX Europe 600, Ibex 35 y mercados emergentes, deduplicado con pertenencia por índice. Constituyentes de Wikipedia; iShares como proveedor primario de Russell/EM, SEC N-PORT como fallback para Russell 3000/2000 y CSV/XLSX local como último fallback. Precios mensuales Yahoo Finance/Stooq. Ratios point-in-time: SEC Company Facts para EE. UU.; ESEF/XBRL por LEI y EODHD opcional para mercados no estadounidenses. La carga es por lotes reanudables desde la interfaz. Random Forest propio (23 variables de mercado y ratios, historia mínima 6 años configurable) con optimización bayesiana GP-EI de hiperparámetros solo dentro de la ventana de entrenamiento, reentrenamiento anual walk-forward con purga, recalibración Platt, ranking top-50 por probabilidad de retorno positivo y backtest top-20 mensual con costes frente a SPY y 60/40, guardable en el laboratorio con ficha de modelo. El entrenamiento completo puede tardar varios minutos.
 
-Limitaciones de la fase 4: la composición de los índices es la actual (**sesgo de supervivencia**), los ratios solo cubren EE. UU. (fuera van ausentes), los retornos son en divisa local sin conversión, y la cobertura real por índice depende de que los proveedores públicos respondan (la interfaz muestra constituyentes y precios cargados por índice, con el error si una fuente falla).
+Limitaciones de la fase 4: la composición de los índices es la actual (**sesgo de supervivencia**), los retornos son en divisa local sin conversión y la cobertura depende de las fuentes disponibles. SEC N-PORT solo hace públicos los datos identificables del tercer mes del trimestre y el plazo regulatorio puede alcanzar 60 días tras el cierre; no equivale a una composición mensual en tiempo real. ESEF se ingiere desde informes XBRL locales descargados de los mecanismos oficiales de almacenamiento (OAM) y requiere un mapa ticker→LEI y metadatos de publicación. Si no se conoce la fecha exacta de publicación, se usa un retardo conservador. La interfaz muestra proveedor, fecha de corte y antigüedad cuando están disponibles.
 
 ### Laboratorio quant
 
@@ -196,6 +196,8 @@ Copia `.env.example` a `.env`. El fichero `.env` está excluido por `.gitignore`
 | `BRAVE_SEARCH_API_KEY` | Solo para búsqueda | vacío | Clave de Brave Search API |
 | `FRED_API_KEY` | No | vacío | Clave API de FRED para el Macro Monitor; sin ella se usan descargas públicas CSV. Solo se usa en el servidor |
 | `EXPENSIVE_RATE_LIMIT_PER_HOUR` | No | `60` | Límite por IP y acción cara |
+| `SEC_USER_AGENT` | Para SEC EDGAR/N-PORT | vacío | Identificación de la aplicación y correo de contacto exigidos por la SEC |
+| `EODHD_API_KEY` | Opcional | vacío | Activa el fallback de fundamentales EODHD para empresas no estadounidenses; no se consulta si está vacía |
 
 ### Datos financieros
 
@@ -330,3 +332,35 @@ Antes de enviar cambios:
 ## Licencia
 
 MIT. Consulta [`LICENSE`](LICENSE).
+
+### Composición de índices: iShares, SEC N-PORT y archivos locales
+
+La cadena de proveedores se ejecuta por índice:
+
+- **Russell 3000 y Russell 2000:** iShares (primario) → SEC EDGAR Form N-PORT → archivo local.
+- **Emergentes:** iShares (primario) → archivo local.
+- Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla.
+
+Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
+
+```dotenv
+SEC_USER_AGENT=InversionQuant/1.0 contacto@tudominio.com
+```
+
+La integración consulta los filings públicos NPORT-P del registrante iShares Trust (CIK 0001100663), identifica la serie del ETF y almacena una caché JSON en `data/cache/`. El XML solo se acepta si permite extraer al menos 20 tickers; si el filing no contiene identificadores de ticker utilizables, continúa con el siguiente fallback. La SEC publica los datos identificables del tercer mes de cada trimestre; el periodo de referencia y la fecha de presentación se muestran por separado. El retraso regulatorio puede llegar a unos 60 días tras el cierre del trimestre. Consulta <https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets>.
+
+Para el fallback manual, crea `data/index-constituents/` y coloca uno de estos ficheros:
+
+- `russell-3000.csv` o `russell-3000.xlsx`
+- `russell-2000.csv` o `russell-2000.xlsx`
+- `emerging-markets.csv` o `emerging-markets.xlsx`
+
+La primera hoja/tabla debe incluir una columna `Ticker` o `Symbol`; `Name` y `Sector` son opcionales. Una columna `As_of`, `As of`, `Cutoff_date` o `Date` permite declarar la fecha de corte. El fichero no se sube al repositorio.
+
+### Fundamentales point-in-time fuera de EE. UU.
+
+El adaptador ESEF/XBRL usa informes descargados desde los OAM nacionales oficiales y un mapa local `data/esef/lei-map.json`, con formato JSON ticker→LEI. Para cada LEI admite `data/esef/LEI/` con varios informes `.xhtml`/`.xml` y metadatos por informe (`nombre.xhtml.meta.json` o `nombre.meta.json`), o un único `LEI.xhtml`/`LEI.xml` con `LEI.meta.json`. El metadato declara `{"publishedAt":"YYYY-MM-DD"}`. Esa fecha es la disponibilidad point-in-time. La descarga de informes y la verificación de la fecha de publicación son responsabilidad del operador; el adaptador no realiza scraping de portales OAM ni asume que exista una API europea única.
+
+Si `EODHD_API_KEY` está configurada y ESEF no aporta datos utilizables, se consulta el endpoint Fundamentals v1.1 de EODHD. La clave permanece en el servidor. Para cualquier fuente sin fecha exacta de publicación se aplica un retardo conservador de 120 días desde el cierre del periodo por defecto; se puede ajustar con `FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS` en el entorno del servidor. Los registros marcan si la fecha es estimada. El motor de Random Forest filtra los fundamentales por la fecha de disponibilidad, no por el cierre contable.
+
+Los ficheros locales `data/esef/`, `data/cache/` y `data/index-constituents/` deben mantenerse fuera del control de versiones; no contienen claves en el código ni en el repositorio.
