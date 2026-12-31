@@ -179,7 +179,7 @@ export function Gradient() {
 
       <h2 className="mt-10 text-lg font-bold">Fase 4 · Random Forest sobre acciones</h2>
       <p className="text-sm text-[var(--dim)]">
-        Universo: S&amp;P 500, Russell 3000, Russell 2000, Nasdaq 100, EuroStoxx 50,
+        Universo: S&amp;P 500, Russell 3000, Nasdaq 100, EuroStoxx 50,
         STOXX Europe 600, Ibex 35 y emergentes, deduplicado. Carga por lotes reanudable:
         constituyentes, precios mensuales y ratios point-in-time: SEC EDGAR para EE. UU. y ESEF/XBRL o EODHD opcional fuera de EE. UU.
       </p>
@@ -235,7 +235,7 @@ export function Gradient() {
             })}
           </div>
           <p className="mt-3 text-xs text-[var(--dim)]">
-            SEC N-PORT publica los datos identificables del tercer mes del trimestre; la fecha de presentación se conserva separada de la fecha de corte. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
+            Las posiciones de Emergentes proceden del workbook de holdings de BlackRock/iShares (EEM) y se muestran con fecha de corte; esa fecha no se presenta como fecha de publicación. Si se utiliza SEC N-PORT como fuente, la fecha de presentación se conserva separada de la fecha de corte. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
           </p>
           <div className="mt-2 border-t border-[var(--border)] pt-2 text-xs">
             <p>Empresas con fundamentales: <b>{u.fundamentalsBySymbol?.length ?? u.withFundamentals}</b> · con fecha de publicación estimada: <b>{estimatedFundamentals.length}</b>.</p>
