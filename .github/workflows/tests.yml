@@ -23,4 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - name: Run tests with normalized SEC User-Agent
+        run: |
+          export SEC_USER_AGENT="$(printf '%s' "$SEC_USER_AGENT" | tr -d '\r\n')"
+          npm test
