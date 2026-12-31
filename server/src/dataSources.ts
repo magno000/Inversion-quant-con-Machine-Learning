@@ -381,6 +381,16 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   if (!fundConfig) throw new Error("SEC N-PORT no está configurado para " + index);
   const { cik, seriesName } = fundConfig;
   const minimum = minimumConstituentCount(index);
+  // Emergentes consulta primero el workbook de BlackRock/iShares. Esta fuente
+  // no depende de SEC_USER_AGENT ni de que el endpoint de submissions SEC responda.
+  if (index === "Emergentes") {
+    try {
+      const result = await loadIsharesEmergingHoldings(minimum);
+      if (result) return result;
+    } catch (error) {
+      console.warn("BlackRock EEM fallback:", error instanceof Error ? error.message : String(error));
+    }
+  }
   const cacheDir = resolve(process.cwd(), "data", "cache");
   const cachePath = join(cacheDir, "sec-nport-" + INDEX_FILES[index] + ".json");
 
@@ -435,23 +445,6 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         filed: parsedCache.filed, cachedAt: parsedCache.cachedAt, provider: "SEC N-PORT" };
     }
   } catch { /* caché ausente, antigua o dañada */ }
-
-  // Para Emergentes se prioriza el workbook de posiciones publicado por BlackRock.
-  // El N-PORT del ETF no siempre declara ticker para todos los valores extranjeros;
-  // el workbook aporta ticker, nombre, sector y fecha de corte de la cartera.
-  if (index === "Emergentes") {
-    try {
-      const result = await loadIsharesEmergingHoldings(minimum);
-      if (result) {
-        // El workbook BlackRock no es un filing SEC: no se guarda en la caché
-        // sec-nport ni se asigna filed como fecha de publicación.
-        return result;
-      }
-    } catch (error) {
-      // Si BlackRock no está disponible, se conserva SEC N-PORT como segundo proveedor.
-      console.warn("BlackRock EEM fallback:", error instanceof Error ? error.message : String(error));
-    }
-  }
 
   // Los índices HTML completos son pesados y duplican peticiones. El endpoint
   // index-headers.html contiene SERIES-ID y los metadatos de presentación en
