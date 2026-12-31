@@ -104,7 +104,7 @@ test("clasificación geográfica usa pertenencia al índice, no un punto en el t
 });
 
 test("parser ESEF acepta namespaces XBRL y descarta hechos dimensionales", () => {
-  const xhtml = \`<xbrli:xbrl>
+  const xhtml = `<xbrli:xbrl>
     <xbrli:context id="consolidated">
       <xbrli:entity><xbrli:identifier>5493001KJTIIGC8Y1R12</xbrli:identifier></xbrli:entity>
       <xbrli:period><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period>
@@ -117,7 +117,7 @@ test("parser ESEF acepta namespaces XBRL y descarta hechos dimensionales", () =>
     </xbrli:context>
     <ix:nonFraction name="ifrs-full:Revenue" contextRef="consolidated" scale="3">1,250</ix:nonFraction>
     <ix:nonFraction name="ifrs-full:Revenue" contextRef="segment" scale="3">400</ix:nonFraction>
-  </xbrli:xbrl>\`;
+  </xbrli:xbrl>`;
   const facts = parseInlineXbrl(xhtml);
   assert.deepEqual(facts.get("Revenue"), [{ end: "2024-12-31", value: 1250000 }]);
 });
