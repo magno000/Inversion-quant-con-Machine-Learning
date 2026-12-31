@@ -93,7 +93,7 @@ test("SEC N-PORT identifica Russell 3000 por su Series ID oficial", () => {
 
 const runSecIntegration = process.env.RUN_SEC_NPORT_INTEGRATION === "1";
 
-test("integración real SEC N-PORT: recupera Russell 3000 y Emergentes con cobertura mínima", {
+test("integración real de universos: SEC N-PORT y BlackRock recuperan Russell 3000 y Emergentes", {
   skip: !runSecIntegration,
 }, async () => {
   assert.ok(process.env.SEC_USER_AGENT?.trim(), "Configura SEC_USER_AGENT con aplicación y correo de contacto");
@@ -103,7 +103,8 @@ test("integración real SEC N-PORT: recupera Russell 3000 y Emergentes con cober
       result.stocks.length >= minimumConstituentCount(index),
       `${index}: ${result.stocks.length} tickers, mínimo ${minimumConstituentCount(index)}`,
     );
-    console.log(`SEC N-PORT ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; filing ${result.filed}`);
+    const provider = index === "Emergentes" ? "BlackRock/iShares" : "SEC N-PORT";
+    console.log(`${provider} ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; referencia ${result.filed}`);
   }
 });
 
