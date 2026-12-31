@@ -46,6 +46,9 @@ test("metadatos calculan la antigüedad desde la fecha de publicación", () => {
   assert.equal(metadata.cutoffDate, "2024-06-30");
   assert.equal(metadata.publicationDate, "2024-08-29");
   assert.equal(metadata.delayDays, 12);
+  assert.equal(metadata.delayBasis, "publication");
+  const cutoffOnly = buildProviderMetadata("iShares", "2024-08-29", null, new Date("2024-09-10T00:00:00Z"));
+  assert.equal(cutoffOnly.delayBasis, "cutoff");
 });
 
 test("parser N-PORT solo conserva posiciones con identificador de ticker explícito", () => {

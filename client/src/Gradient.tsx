@@ -227,7 +227,7 @@ export function Gradient() {
                 <div key={label} className="border-t border-[var(--border)] pt-2">
                   <p><b>{label}</b>: {v.withPrices}/{v.total} con precios · proveedor: {coverage?.provider ?? coverage?.source ?? "—"}</p>
                   <p className="text-xs text-[var(--dim)]">
-                    Fecha de corte: {coverage?.cutoffDate ?? "no informada"} · publicación: {coverage?.publicationDate ?? "no informada"} · retardo: {coverage?.delayDays == null ? "no calculable" : coverage.delayDays + " días"}
+                    Fecha de corte: {coverage?.cutoffDate ?? "no informada"} · publicación: {coverage?.publicationDate ?? "no informada"} · retardo: {coverage?.delayDays == null ? "no calculable" : coverage.delayDays + " días (" + (coverage.delayBasis === "publication" ? "desde publicación" : coverage.delayBasis === "cutoff" ? "desde corte" : "origen desconocido") + ")"}
                   </p>
                   {coverage?.error ? <p className="text-xs text-[var(--coral)]">{coverage.error}</p> : null}
                 </div>

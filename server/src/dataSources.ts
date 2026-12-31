@@ -9,6 +9,7 @@ export type ProviderMetadata = {
   cutoffDate: string | null;
   publicationDate: string | null;
   delayDays: number | null;
+  delayBasis: "publication" | "cutoff" | "unknown";
   estimatedPublicationDate?: boolean;
 };
 export type FundamentalRecord = {
@@ -39,7 +40,7 @@ export function parseIsharesCutoffDate(csv: string): string | null {
   if (!line) return null;
   // Formato del CSV oficial: Fund Holdings as of,"Sep 21, 2026".
   const value = line.split(",").slice(1).join(",").replace(/^[\s"]+|[\s"]+$/g, "");
-  const parsed = new Date(value);
+  const parsed = new Date(value + " UTC");
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : null;
 }
 
@@ -58,6 +59,7 @@ export function buildProviderMetadata(provider: string, cutoffDate: string | nul
     // La antigüedad operativa se mide desde que el dato fue publicado,
     // no desde el cierre contable o la fecha de corte del fondo.
     delayDays: delayDays(publicationDate ?? cutoffDate, now),
+    delayBasis: publicationDate ? "publication" : cutoffDate ? "cutoff" : "unknown",
   };
 }
 

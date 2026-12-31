@@ -193,7 +193,7 @@ export async function fetchConstituents() {
       return { ...result.value, provider: result.provider };
     }],
   ];
-  const coverage: Record<string, { count: number; error: string | null; source: string; provider: string; cutoffDate: string | null; publicationDate: string | null; delayDays: number | null }> = {};
+  const coverage: Record<string, { count: number; error: string | null; source: string; provider: string; cutoffDate: string | null; publicationDate: string | null; delayDays: number | null; delayBasis: "publication" | "cutoff" | "unknown" }> = {};
   const merged = new Map<string, { symbol: string; name: string; sector: string; indices: Set<string> }>();
   for (const [label, fn] of jobs) {
     try {
@@ -202,7 +202,7 @@ export async function fetchConstituents() {
       const metadata = buildProviderMetadata(result.provider, result.cutoffDate, result.publicationDate);
       coverage[label] = { count: result.stocks.length, error: null, source: result.provider,
         provider: result.provider, cutoffDate: result.cutoffDate, publicationDate: result.publicationDate,
-        delayDays: metadata.delayDays };
+        delayDays: metadata.delayDays, delayBasis: metadata.delayBasis };
       for (const item of result.stocks) {
         if (!item.symbol) continue;
         const cur = merged.get(item.symbol) ?? { symbol: item.symbol, name: item.name, sector: item.sector, indices: new Set<string>() };
@@ -213,7 +213,7 @@ export async function fetchConstituents() {
       }
     } catch (error) {
       coverage[label] = { count: 0, error: error instanceof Error ? error.message : String(error),
-        source: "Sin datos", provider: "Sin datos", cutoffDate: null, publicationDate: null, delayDays: null };
+        source: "Sin datos", provider: "Sin datos", cutoffDate: null, publicationDate: null, delayDays: null, delayBasis: "unknown" };
     }
     await new Promise((r) => setTimeout(r, 600));
   }
