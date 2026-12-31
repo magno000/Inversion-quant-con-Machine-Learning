@@ -1,5 +1,5 @@
-// Fase 4: universo de acciones (S&P 500, Russell 3000, Russell 2000,
-// Nasdaq 100, EuroStoxx 50, STOXX Europe 600, Ibex 35 y emergentes) con
+// Fase 4: universo de acciones (S&P 500, Russell 3000, Nasdaq 100,
+// EuroStoxx 50, STOXX Europe 600, Ibex 35 y emergentes) con
 // proveedores públicos sin clave: Wikipedia (constituyentes), iShares
 // (holdings públicos Russell/EM), Yahoo Finance/Stooq (precios mensuales)
 // y SEC EDGAR (ratios EE. UU. point-in-time por fecha de presentación).
@@ -17,7 +17,7 @@ const UA_BROWSER = {
   "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36",
 };
 export const INDEX_LABELS = [
-  "S&P 500", "Russell 3000", "Russell 2000", "Nasdaq 100",
+  "S&P 500", "Russell 3000", "Nasdaq 100",
   "EuroStoxx 50", "STOXX Europe 600", "Ibex 35", "Emergentes",
 ] as const;
 
@@ -172,25 +172,17 @@ export async function fetchConstituents() {
       ], (value) => value.stocks.length >= minimumConstituentCount("Russell 3000"));
       return { ...result.value, provider: result.provider };
     }],
-    ["Russell 2000", async () => {
-      const result = await withFallback<IndexPayload>([
-        { name: "iShares", load: async () => { const data = await isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null }; } },
-        { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
-      ], (value) => value.stocks.length >= minimumConstituentCount("Russell 2000"));
-      return { ...result.value, provider: result.provider };
-    }],
     ["Nasdaq 100", async () => ({ stocks: await wikiNasdaq100(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["EuroStoxx 50", async () => ({ stocks: await wikiEuroStoxx50(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["STOXX Europe 600", async () => ({ stocks: await wikiStoxx600(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Ibex 35", async () => ({ stocks: await wikiIbex35(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Emergentes", async () => {
-      const result = await withFallback<IndexPayload>([
-        { name: "iShares", load: async () => { const data = await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null }; } },
-        { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
+      const result = await withFallback<IndexPayload & { actualProvider?: string }>([
+        { name: "iShares", load: async () => { const data = await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null, actualProvider: "iShares" }; } },
+        { name: "Holdings oficiales EEM", load: async () => { const data = await loadSecNportConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.provider === "SEC N-PORT" ? data.filed : null, actualProvider: data.provider }; } },
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null, actualProvider: "Archivo local" }; } },
       ], (value) => value.stocks.length >= minimumConstituentCount("Emergentes"));
-      return { ...result.value, provider: result.provider };
+      return { stocks: result.value.stocks, cutoffDate: result.value.cutoffDate, publicationDate: result.value.publicationDate, provider: result.value.actualProvider ?? result.provider };
     }],
   ];
   const coverage: Record<string, { count: number; error: string | null; source: string; provider: string; cutoffDate: string | null; publicationDate: string | null; delayDays: number | null; delayBasis: "publication" | "cutoff" | "unknown" }> = {};
