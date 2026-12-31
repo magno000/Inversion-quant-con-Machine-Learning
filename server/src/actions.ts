@@ -23,7 +23,6 @@ const PANEL_REFRESH = "panel";
 const DEFAULT_UNIVERSE: { symbol: string; label: string; grp: string }[] = [
   { symbol: "SPY", label: "S&P 500", grp: "Índices" },
   { symbol: "QQQ", label: "Nasdaq 100", grp: "Índices" },
-  { symbol: "IWM", label: "Russell 2000", grp: "Índices" },
   { symbol: "FEZ", label: "EuroStoxx 50", grp: "Índices" },
   { symbol: "VGK", label: "Europa amplia", grp: "Índices" },
   { symbol: "EEM", label: "Emergentes", grp: "Índices" },
