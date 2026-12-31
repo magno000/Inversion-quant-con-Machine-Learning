@@ -45,7 +45,9 @@ export function buildProviderMetadata(provider: string, cutoffDate: string | nul
     provider,
     cutoffDate,
     publicationDate,
-    delayDays: delayDays(cutoffDate ?? publicationDate, now),
+    // La antigüedad operativa se mide desde que el dato fue publicado,
+    // no desde el cierre contable o la fecha de corte del fondo.
+    delayDays: delayDays(publicationDate ?? cutoffDate, now),
   };
 }
 
@@ -215,24 +217,48 @@ export function parseNportXml(xml: string): ConstituentRecord[] {
   return [...new Map(holdings.map((item) => [item.symbol, item])).values()];
 }
 
-export function secRequestHeaders(): Record<string, string> {
-  const userAgent = process.env.SEC_USER_AGENT?.trim();
-  if (!userAgent) throw new Error("SEC_USER_AGENT es obligatorio para consultar SEC EDGAR. Configura un nombre de aplicación y correo de contacto.");
+export function secRequestHeaders(requireConfigured = false): Record<string, string> {
+  const configured = process.env.SEC_USER_AGENT?.trim();
+  if (requireConfigured && !configured) {
+    throw new Error("SEC_USER_AGENT es obligatorio para SEC N-PORT. Configura nombre de aplicación y correo de contacto.");
+  }
+  // Mantiene disponible Company Facts SEC en instalaciones antiguas sin
+  // SEC_USER_AGENT; N-PORT sí exige la identificación explícita configurada.
+  const userAgent = configured ?? "InversionQuant/1.0 (public financial research)";
   return { "user-agent": userAgent, accept: "application/json, application/xml, text/xml" };
+}
+
+export function selectNportXmlDocument(items: unknown[]): string | null {
+  const names = items.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const name = (item as { name?: unknown }).name;
+    return typeof name === "string" ? [name] : [];
+  });
+  // EDGAR expone primary_doc.html como vista renderizada y primary_doc.xml
+  // como el documento estructurado N-PORT. Nunca se parsea el HTML.
+  return names.find((name) => /^primary_doc\.xml$/i.test(name))
+    ?? names.find((name) => /\.xml$/i.test(name) && !/\.(?:xsd|xml\.xsd)$/i.test(name))
+    ?? null;
+}
+
+export function minimumConstituentCount(index: string): number {
+  if (index === "Russell 3000") return 2000;
+  if (index === "Russell 2000") return 1000;
+  if (index === "Emergentes") return 500;
+  return 20;
 }
 
 async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
   const seriesName = SEC_SERIES[index];
   if (!seriesName) throw new Error("SEC N-PORT no está configurado para " + index);
+  const minimum = minimumConstituentCount(index);
   const cacheDir = resolve(process.cwd(), "data", "cache");
   const cachePath = join(cacheDir, "sec-nport-" + INDEX_FILES[index] + ".json");
-  try {
-    const cached = JSON.parse(await readFile(cachePath, "utf8")) as { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number };
-    if (Date.now() - cached.cachedAt < 90 * 86400000 && cached.stocks.length >= 20) return cached;
-  } catch { /* caché ausente o dañada: se consulta SEC */ }
 
-  const headers = secRequestHeaders();
-  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + SEC_CIK + ".json", { headers, signal: AbortSignal.timeout(30000) });
+  const headers = secRequestHeaders(true);
+  const submissionsResponse = await fetch("https://data.sec.gov/submissions/CIK" + SEC_CIK + ".json", {
+    headers, signal: AbortSignal.timeout(15000),
+  });
   if (!submissionsResponse.ok) throw new Error("SEC submissions HTTP " + submissionsResponse.status);
   const submissions = await submissionsResponse.json() as { filings?: { recent?: Record<string, unknown[]> } };
   const recent = submissions.filings?.recent ?? {};
@@ -240,27 +266,81 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   const accessions = (recent.accessionNumber ?? []) as string[];
   const dates = (recent.filingDate ?? []) as string[];
   const reports = (recent.reportDate ?? []) as string[];
-  const documents = (recent.primaryDocument ?? []) as string[];
-  const candidates = forms.map((form, i) => ({ form, accession: accessions[i], filed: dates[i], report: reports[i], document: documents[i] }))
-    .filter((entry) => entry.form === "NPORT-P" && entry.accession && entry.filed && entry.report && entry.document)
-    .sort((a, b) => String(b.filed).localeCompare(String(a.filed))).slice(0, 100);
-  for (const filing of candidates) {
+  const candidates = forms.map((form, i) => ({
+    form, accession: accessions[i], filed: dates[i], report: reports[i],
+  })).filter((entry) =>
+    (entry.form === "NPORT-P" || entry.form === "NPORT-P/A")
+    && typeof entry.accession === "string"
+    && typeof entry.filed === "string"
+    && typeof entry.report === "string"
+    && /^\d{4}-\d{2}-\d{2}$/.test(entry.report),
+  ).sort((a, b) =>
+    String(b.report).localeCompare(String(a.report)) || String(b.filed).localeCompare(String(a.filed)),
+  );
+  if (!candidates.length) throw new Error("SEC submissions no contiene filings NPORT-P recientes para iShares Trust");
+  const latestReportDate = String(candidates[0]?.report);
+
+  // La caché se invalida cuando SEC publica un periodo de referencia más nuevo.
+  try {
+    const cached = JSON.parse(await readFile(cachePath, "utf8")) as {
+      stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number;
+    };
+    if (cached.cutoffDate >= latestReportDate
+      && cached.stocks.length >= minimum
+      && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
+  } catch { /* caché ausente, antigua o dañada */ }
+
+  const maxCandidates = 120;
+  for (const filing of candidates.slice(0, maxCandidates)) {
     const accession = String(filing.accession).replace(/-/g, "");
-    const url = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession + "/" + filing.document;
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+    const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(SEC_CIK) + "/" + accession;
+
+    // La página de detalle identifica la serie antes de descargar el XML de ~MB.
+    let filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.htm", {
+      headers, signal: AbortSignal.timeout(10000),
+    });
+    if (!filingIndexResponse.ok) {
+      filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.html", {
+        headers, signal: AbortSignal.timeout(10000),
+      });
+    }
+    if (!filingIndexResponse.ok) continue;
+    const filingIndexHtml = await filingIndexResponse.text();
+    if (!filingIndexHtml.includes(seriesName)) continue;
+
+    // index.json enumera los documentos del filing. Se elige el XML original,
+    // evitando descargar y parsear primary_doc.html (vista XHTML renderizada).
+    const listingResponse = await fetch(baseUrl + "/index.json", {
+      headers, signal: AbortSignal.timeout(10000),
+    });
+    if (!listingResponse.ok) continue;
+    const listing = await listingResponse.json() as {
+      directory?: { item?: unknown[] };
+    };
+    const xmlDocument = selectNportXmlDocument(listing.directory?.item ?? []);
+    if (!xmlDocument) continue;
+
+    const response = await fetch(baseUrl + "/" + encodeURIComponent(xmlDocument), {
+      headers, signal: AbortSignal.timeout(15000),
+    });
     if (!response.ok) continue;
     const xml = await response.text();
-    if (!xml.includes(seriesName)) continue;
     const stocks = parseNportXml(xml);
-    if (stocks.length < 20) continue;
-    const result = { stocks, cutoffDate: String(filing.report), filed: String(filing.filed), cachedAt: Date.now() };
+    if (stocks.length < minimum) continue;
+    const result = {
+      stocks,
+      cutoffDate: String(filing.report),
+      filed: String(filing.filed),
+      cachedAt: Date.now(),
+    };
     await mkdir(cacheDir, { recursive: true });
     await writeFile(cachePath, JSON.stringify(result), "utf8");
     return result;
   }
-  throw new Error("SEC N-PORT no devolvió al menos 20 tickers identificables para " + seriesName + "; usa el archivo local CSV/XLSX como último fallback.");
+  throw new Error("SEC N-PORT: no se encontró el XML estructurado de " + seriesName
+    + " con al menos " + minimum + " tickers explícitos entre los " + maxCandidates
+    + " filings recientes revisados; se continúa con el fallback de archivo local.");
 }
-
 export async function loadSecNportConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
   return secNport(index);
 }

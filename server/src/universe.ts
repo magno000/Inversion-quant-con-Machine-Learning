@@ -7,7 +7,7 @@
 import { eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
-import { buildProviderMetadata, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
+import { buildProviderMetadata, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
 
 export type Constituent = {
   symbol: string; name: string; sector: string; index: string;
@@ -167,16 +167,16 @@ export async function fetchConstituents() {
       const result = await withFallback([
         { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239714", "ishares-russell-3000-etf", "IWV", "Russell 3000"), cutoffDate: null, publicationDate: null }) },
         { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
-      ], (value) => value.stocks.length >= 20);
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 3000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 3000" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
+      ], (value) => value.stocks.length >= minimumConstituentCount("Russell 3000"));
       return { ...result.value, provider: result.provider };
     }],
     ["Russell 2000", async () => {
       const result = await withFallback([
         { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239710", "ishares-russell-2000-etf", "IWM", "Russell 2000"), cutoffDate: null, publicationDate: null }) },
         { name: "SEC N-PORT", load: async () => { const data = await loadSecNportConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.filed }; } },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
-      ], (value) => value.stocks.length >= 20);
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Russell 2000"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Russell 2000" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
+      ], (value) => value.stocks.length >= minimumConstituentCount("Russell 2000"));
       return { ...result.value, provider: result.provider };
     }],
     ["Nasdaq 100", async () => ({ stocks: await wikiNasdaq100(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
@@ -186,8 +186,8 @@ export async function fetchConstituents() {
     ["Emergentes", async () => {
       const result = await withFallback([
         { name: "iShares", load: async () => ({ stocks: await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"), cutoffDate: null, publicationDate: null }) },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.cutoffDate }; } },
-      ], (value) => value.stocks.length >= 20);
+        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null }; } },
+      ], (value) => value.stocks.length >= minimumConstituentCount("Emergentes"));
       return { ...result.value, provider: result.provider };
     }],
   ];
@@ -196,7 +196,7 @@ export async function fetchConstituents() {
   for (const [label, fn] of jobs) {
     try {
       const result = await fn();
-      if (result.stocks.length < 20) throw new Error("solo " + result.stocks.length + " constituyentes parseados");
+      if (result.stocks.length < minimumConstituentCount(label)) throw new Error("solo " + result.stocks.length + " constituyentes parseados; mínimo exigido: " + minimumConstituentCount(label));
       const metadata = buildProviderMetadata(result.provider, result.cutoffDate, result.publicationDate);
       coverage[label] = { count: result.stocks.length, error: null, source: result.provider,
         provider: result.provider, cutoffDate: result.cutoffDate, publicationDate: result.publicationDate,

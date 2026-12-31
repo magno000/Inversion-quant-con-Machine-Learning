@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import {
   buildProviderMetadata,
   filterPointInTime,
+  minimumConstituentCount,
   parseNportXml,
+  secRequestHeaders,
+  selectNportXmlDocument,
   withFallback,
 } from "../src/dataSources.js";
 
@@ -34,12 +37,12 @@ test("filtro point-in-time excluye datos publicados después de la fecha de eval
   assert.deepEqual(filterPointInTime(points, "2024-06-30").map((point) => point.value), [1, 2]);
 });
 
-test("metadatos separan fecha de corte, publicación y retardo respecto al corte", () => {
+test("metadatos calculan la antigüedad desde la fecha de publicación", () => {
   const metadata = buildProviderMetadata("SEC N-PORT", "2024-06-30", "2024-08-29", new Date("2024-09-10T00:00:00Z"));
   assert.equal(metadata.provider, "SEC N-PORT");
   assert.equal(metadata.cutoffDate, "2024-06-30");
   assert.equal(metadata.publicationDate, "2024-08-29");
-  assert.equal(metadata.delayDays, 72);
+  assert.equal(metadata.delayDays, 12);
 });
 
 test("parser N-PORT solo conserva posiciones con identificador de ticker explícito", () => {
@@ -50,4 +53,42 @@ test("parser N-PORT solo conserva posiciones con identificador de ticker explíc
     <invstOrSec><name>Unmapped security</name><cusip>123456789</cusip></invstOrSec>
   </root>`;
   assert.deepEqual(parseNportXml(xml), [{ symbol: "EXM", name: "Example Corporation", sector: "" }]);
+});
+
+
+test("SEC N-PORT selecciona el XML estructurado y nunca el HTML renderizado", () => {
+  const document = selectNportXmlDocument([
+    { name: "primary_doc.html", type: "text/html" },
+    { name: "primary_doc.xml", type: "text/xml" },
+    { name: "schema.xsd", type: "text/xml" },
+  ]);
+  assert.equal(document, "primary_doc.xml");
+});
+
+test("SEC N-PORT no confunde esquemas XSD con documentos XML", () => {
+  const document = selectNportXmlDocument([
+    { name: "primary_doc.html" },
+    { name: "nport_schema.xsd" },
+    { name: "exhibit.xml" },
+  ]);
+  assert.equal(document, "exhibit.xml");
+});
+
+test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
+  assert.equal(minimumConstituentCount("Russell 3000"), 2000);
+  assert.equal(minimumConstituentCount("Russell 2000"), 1000);
+  assert.equal(minimumConstituentCount("Emergentes"), 500);
+  assert.equal(minimumConstituentCount("Nasdaq 100"), 20);
+});
+
+test("SEC Company Facts conserva compatibilidad sin SEC_USER_AGENT configurado", () => {
+  const previous = process.env.SEC_USER_AGENT;
+  delete process.env.SEC_USER_AGENT;
+  try {
+    assert.match(secRequestHeaders()["user-agent"] ?? "", /^InversionQuant\//);
+    assert.throws(() => secRequestHeaders(true), /SEC_USER_AGENT es obligatorio/);
+  } finally {
+    if (previous === undefined) delete process.env.SEC_USER_AGENT;
+    else process.env.SEC_USER_AGENT = previous;
+  }
 });
