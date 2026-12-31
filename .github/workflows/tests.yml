@@ -16,6 +16,8 @@ jobs:
     env:
       RUN_SEC_NPORT_INTEGRATION: "1"
       SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
+      EODHD_API_KEY: ${{ secrets.EODHD_API_KEY }}
+      EODHD_TEST_TICKER: ${{ vars.EODHD_TEST_TICKER }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
