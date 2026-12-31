@@ -28,10 +28,11 @@ const INDEX_FILES: Record<string, string> = {
   "Russell 2000": "russell-2000",
   "Emergentes": "emerging-markets",
 };
-const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string }> = {
+const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string; seriesId?: string }> = {
   "Russell 3000": { cik: "0001100663", seriesName: "iShares Russell 3000 ETF" },
-  "Russell 2000": { cik: "0001100663", seriesName: "iShares Russell 2000 ETF" },
-  "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF" },
+  // Series IDs oficiales SEC: evitan depender del formato visual del nombre.
+  "Russell 2000": { cik: "0001100663", seriesName: "iShares Russell 2000 ETF", seriesId: "S000004344" },
+  "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF", seriesId: "S000004266" },
 };
 
 export function parseIsharesCutoffDate(csv: string): string | null {
@@ -259,8 +260,34 @@ export function secRequestHeaders(requireConfigured = false): Record<string, str
   return { "user-agent": userAgent, accept: "application/json, application/xml, text/xml" };
 }
 
-export function nportXmlDocumentUrl(baseUrl: string): string {
+export function nportXmlDocumentUrl(baseUrl: string, filingIndexHtml = ""): string {
+  // SEC suele publicar el XML bajo xslFormNPORT-P_X01/primary_doc.xml,
+  // no en la raíz del accession. La ruta debe obtenerse del índice oficial.
+  const hrefs = [...filingIndexHtml.matchAll(/href\s*=\s*["']([^"']*primary_doc\.xml(?:\?[^"']*)?)["']/gi)];
+  for (const match of hrefs) {
+    const href = (match[1] ?? "").replace(/&amp;/g, "&");
+    try {
+      const url = new URL(href, baseUrl.replace(/\/$/, "") + "/");
+      if (url.hostname === "www.sec.gov"
+        && url.pathname.includes("/Archives/edgar/data/")
+        && /\/primary_doc\.xml$/i.test(url.pathname)) return url.toString();
+    } catch { /* prueba el siguiente enlace del índice */ }
+  }
+  // Compatibilidad con filings antiguos cuyo XML se encuentra en la raíz.
   return baseUrl.replace(/\/$/, "") + "/primary_doc.xml";
+}
+
+export function nportFilingMatchesSeries(indexHtml: string, seriesName: string, seriesId?: string): boolean {
+  if (seriesId && indexHtml.includes(seriesId)) return true;
+  const visibleText = indexHtml
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+  return visibleText.toLowerCase().includes(seriesName.toLowerCase());
 }
 
 
@@ -345,7 +372,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         }
         if (!filingIndexResponse.ok) return null;
         const filingIndexHtml = await filingIndexResponse.text();
-        if (!filingIndexHtml.includes(seriesName)) return null;
+        if (!nportFilingMatchesSeries(filingIndexHtml, seriesName, fundConfig.seriesId)) return null;
 
         if (cached
           && cached.cutoffDate >= String(filing.report)
@@ -353,7 +380,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
           && cached.stocks.length >= minimum
           && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
 
-        const response = await fetch(nportXmlDocumentUrl(baseUrl), {
+        const response = await fetch(nportXmlDocumentUrl(baseUrl, filingIndexHtml), {
           headers, signal: AbortSignal.timeout(15000),
         });
         if (!response.ok) return null;

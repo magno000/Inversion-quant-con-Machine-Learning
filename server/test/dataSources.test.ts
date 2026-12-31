@@ -6,6 +6,7 @@ import {
   isUsIndexMembership,
   minimumConstituentCount,
   nportXmlDocumentUrl,
+  nportFilingMatchesSeries,
   parseInlineXbrl,
   parseIsharesCutoffDate,
   parseNportXml,
@@ -62,10 +63,27 @@ test("parser N-PORT solo conserva posiciones con identificador de ticker explíc
 });
 
 
-test("SEC N-PORT descarga el documento XML original, no la vista HTML", () => {
+test("SEC N-PORT resuelve el XML original en la subcarpeta indicada por el índice", () => {
+  const base = "https://www.sec.gov/Archives/edgar/data/1100663/000207169126019749/";
+  const index = '<a href="xslFormNPORT-P_X01/primary_doc.xml">primary_doc.xml</a>';
   assert.equal(
-    nportXmlDocumentUrl("https://www.sec.gov/Archives/edgar/data/1100663/000094040026035008/"),
-    "https://www.sec.gov/Archives/edgar/data/1100663/000094040026035008/primary_doc.xml",
+    nportXmlDocumentUrl(base, index),
+    base + "xslFormNPORT-P_X01/primary_doc.xml",
+  );
+  assert.equal(
+    nportXmlDocumentUrl(base),
+    base + "primary_doc.xml",
+  );
+});
+
+test("SEC N-PORT identifica la serie por su ID EDGAR aunque el nombre esté formateado en HTML", () => {
+  assert.equal(
+    nportFilingMatchesSeries('<td>Series</td><td>S000004344</td><td>iShares Russell 2000 ETF</td>', "iShares Russell 2000 ETF", "S000004344"),
+    true,
+  );
+  assert.equal(
+    nportFilingMatchesSeries('<td>Series</td><td>S000099999</td><td>Another fund</td>', "iShares Russell 2000 ETF", "S000004344"),
+    false,
   );
 });
 
