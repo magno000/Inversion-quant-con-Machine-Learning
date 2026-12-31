@@ -342,6 +342,8 @@ La cadena de proveedores se ejecuta por índice:
 - **Emergentes:** workbook de holdings BlackRock/iShares del ETF EEM (primario) → SEC EDGAR Form N-PORT (iShares, Inc.) → CSV iShares → archivo local.
 - Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla. Al refrescar el universo, se elimina la pertenencia histórica a Russell 2000 y se retiran los registros que solo pertenecían a ese índice.
 
+**Limitación operativa SEC (HTTP 403):** EDGAR puede responder 403 aunque el código y el User-Agent sean correctos, por controles anti-automatización, exceso de peticiones o bloqueos temporales de IP. En ese caso Russell 3000 no debe mostrarse como un índice descargado con cero constituyentes ni como una descarga correcta: la fuente SEC se considera fallida, se registra el error HTTP 403 y se intenta el fallback local. Comprueba que `SEC_USER_AGENT` identifica una aplicación y un contacto válidos, evita ejecuciones concurrentes y respeta el máximo publicado por la SEC. Un 403 no se corrige aumentando la concurrencia. Consulta la [FAQ oficial de SEC](https://www.sec.gov/about/webmaster-frequently-asked-questions) y su [aviso de control de tasa](https://www.sec.gov/filergroup/announcements-old/new-rate-control-limits).
+
 Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
 
 ```dotenv
