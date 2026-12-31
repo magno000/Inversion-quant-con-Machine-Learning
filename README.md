@@ -340,7 +340,7 @@ La cadena de proveedores se ejecuta por índice:
 
 - **Russell 3000:** iShares (primario) → SEC EDGAR Form N-PORT → archivo local.
 - **Emergentes:** workbook de holdings BlackRock/iShares del ETF EEM (primario) → SEC EDGAR Form N-PORT (iShares, Inc.) → CSV iShares → archivo local.
-- Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla.
+- Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla. Al refrescar el universo, se elimina la pertenencia histórica a Russell 2000 y se retiran los registros que solo pertenecían a ese índice.
 
 Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
 
