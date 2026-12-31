@@ -217,6 +217,21 @@ export async function saveUniverse(ctx: Ctx) {
   const db = ctx.db();
   const existing = new Map((await db.select().from(schema.stockData))
     .map((r) => [r.symbol, r]));
+  // Limpia la pertenencia histórica a Russell 2000. Los registros que solo
+  // pertenecían a ese índice salen del universo; los compartidos conservan
+  // sus demás pertenencias y sus datos de mercado.
+  for (const row of existing.values()) {
+    let indices: string[] = [];
+    try { indices = JSON.parse(row.indicesJson) as string[]; } catch { indices = []; }
+    if (!indices.includes("Russell 2000")) continue;
+    const activeIndices = indices.filter((index) => index !== "Russell 2000");
+    if (activeIndices.length === 0) {
+      await db.delete(schema.stockData).where(eq(schema.stockData.symbol, row.symbol));
+    } else {
+      await db.update(schema.stockData).set({ indicesJson: JSON.stringify(activeIndices) })
+        .where(eq(schema.stockData.symbol, row.symbol));
+    }
+  }
   for (const s of stocks) {
     const prev = existing.get(s.symbol);
     const values = {
@@ -452,6 +467,7 @@ export async function universeStatus(ctx: Ctx) {
     let indices: string[] = [];
     try { indices = JSON.parse(r.indicesJson) as string[]; } catch { indices = []; }
     for (const ix of indices) {
+      if (!INDEX_LABELS.includes(ix as (typeof INDEX_LABELS)[number])) continue;
       const entry = byIndex[ix] ?? { total: 0, withPrices: 0 };
       entry.total++;
       if (r.priceStatus === "ok") entry.withPrices++;
