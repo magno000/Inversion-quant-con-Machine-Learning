@@ -43,6 +43,50 @@ export function parseIsharesCutoffDate(csv: string): string | null {
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : null;
 }
 
+function parseIsharesDate(value: string): string | null {
+  const clean = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const parsed = new Date(clean);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : null;
+}
+
+/** Lee la hoja Holdings del workbook oficial SpreadsheetML publicado por BlackRock. */
+export function parseIsharesHoldingsWorkbook(xml: string): { stocks: ConstituentRecord[]; cutoffDate: string | null } {
+  const worksheet = [...xml.matchAll(/<ss:Worksheet\b([^>]*)>([\s\S]*?)<\/ss:Worksheet>/gi)]
+    .find((match) => /\bss:Name="Holdings"/i.test(match[1] ?? ""));
+  if (!worksheet) throw new Error("BlackRock workbook: falta la hoja Holdings");
+  const rows = [...(worksheet[2] ?? "").matchAll(/<ss:Row\b[^>]*>([\s\S]*?)<\/ss:Row>/gi)]
+    .map((row) => [...(row[1] ?? "").matchAll(/<ss:Data\b[^>]*>([\s\S]*?)<\/ss:Data>/gi)]
+      .map((cell) => decodeXml((cell[1] ?? "").replace(/<[^>]+>/g, "").trim())))
+    .filter((row) => row.some(Boolean));
+  const headerIndex = rows.findIndex((row) => row.some((cell) => /^ticker$/i.test(cell.trim())));
+  if (headerIndex < 0) throw new Error("BlackRock workbook: falta la columna Ticker");
+  const header = (rows[headerIndex] ?? []).map((value) => value.trim().toLowerCase());
+  const tickerCol = header.indexOf("ticker");
+  const nameCol = header.indexOf("name");
+  const sectorCol = header.indexOf("sector");
+  const assetClassCol = header.indexOf("asset class");
+  const asOfCol = header.indexOf("as of date");
+  if (nameCol < 0 || assetClassCol < 0) throw new Error("BlackRock workbook: faltan Name o Asset Class");
+  const equities = rows.slice(headerIndex + 1).map((row) => ({
+    symbol: (row[tickerCol] ?? "").trim().toUpperCase(),
+    name: (row[nameCol] ?? "").trim(),
+    sector: sectorCol < 0 ? "" : (row[sectorCol] ?? "").trim(),
+    assetClass: (row[assetClassCol] ?? "").trim().toLowerCase(),
+    asOfDate: asOfCol < 0 ? "" : (row[asOfCol] ?? "").trim(),
+  })).filter((row) =>
+    row.assetClass === "equity"
+    && /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(row.symbol)
+    && row.name.length > 0,
+  );
+  const stocks = [...new Map(equities.map(({ assetClass: _assetClass, asOfDate: _asOfDate, ...record }) =>
+    [record.symbol, record])).values()];
+  const cutoffDate = asOfCol < 0 ? null
+    : rows.slice(headerIndex + 1).map((row) => parseIsharesDate((row[asOfCol] ?? "").trim()))
+      .find((date): date is string => date !== null) ?? null;
+  return { stocks, cutoffDate };
+}
+
 export function delayDays(from: string | null, to = new Date()): number | null {
   if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return null;
   const date = new Date(from + "T00:00:00Z");
@@ -306,6 +350,25 @@ export function minimumConstituentCount(index: string): number {
   return 20;
 }
 
+async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string } | null> {
+  const url = "https://www.blackrock.com/varnish-api/blk-one01-product-data/product-data/api/v1/get-fund-document?appType=PRODUCT_PAGE&appSubType=ISHARES&targetSite=us-ishares&locale=en_US&portfolioId=239637&component=fundDownload&userType=individual";
+  const response = await fetch(url, {
+    headers: {
+      accept: "application/xml,text/xml,*/*",
+      "user-agent": "Mozilla/5.0 (compatible; InversionQuant/1.0; research)",
+    },
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error("BlackRock EEM workbook HTTP " + response.status);
+  const xml = await response.text();
+  const parsed = parseIsharesHoldingsWorkbook(xml);
+  if (parsed.stocks.length < minimum) {
+    throw new Error("BlackRock EEM workbook: " + parsed.stocks.length + " acciones válidas; mínimo " + minimum);
+  }
+  if (!parsed.cutoffDate) throw new Error("BlackRock EEM workbook: no declara fecha As Of Date");
+  return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate };
+}
+
 async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
   const fundConfig = SEC_FUND_CONFIG[index];
   if (!fundConfig) throw new Error("SEC N-PORT no está configurado para " + index);
@@ -358,6 +421,23 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
       stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number;
     };
   } catch { /* caché ausente, antigua o dañada */ }
+
+  // Para Emergentes se prioriza el workbook de posiciones publicado por BlackRock.
+  // El N-PORT del ETF no siempre declara ticker para todos los valores extranjeros;
+  // el workbook aporta ticker, nombre, sector y fecha de corte de la cartera.
+  if (index === "Emergentes") {
+    try {
+      const result = await loadIsharesEmergingHoldings(minimum);
+      if (result) {
+        await mkdir(cacheDir, { recursive: true });
+        await writeFile(cachePath, JSON.stringify({ ...result, cachedAt: Date.now() }), "utf8");
+        return result;
+      }
+    } catch (error) {
+      // Si BlackRock no está disponible, se conserva SEC N-PORT como segundo proveedor.
+      console.warn("BlackRock EEM fallback:", error instanceof Error ? error.message : String(error));
+    }
+  }
 
   // Los índices HTML completos son pesados y duplican peticiones. El endpoint
   // index-headers.html contiene SERIES-ID y los metadatos de presentación en
