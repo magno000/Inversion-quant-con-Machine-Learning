@@ -81,9 +81,16 @@ export function parseIsharesHoldingsWorkbook(xml: string): { stocks: Constituent
   );
   const stocks = [...new Map(equities.map(({ assetClass: _assetClass, asOfDate: _asOfDate, ...record }) =>
     [record.symbol, record])).values()];
-  const cutoffDate = asOfCol < 0 ? null
+  const rowCutoff = asOfCol < 0 ? null
     : rows.slice(headerIndex + 1).map((row) => parseIsharesDate((row[asOfCol] ?? "").trim()))
       .find((date): date is string => date !== null) ?? null;
+  // Algunas versiones del workbook no rellenan As Of Date por fila, pero sí
+  // publican la fecha de cartera en el propio XML (DateTime o texto visible).
+  const embeddedDates = [...xml.matchAll(/(20\d{2}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?|[A-Z][a-z]{2,8}\s+\d{1,2},?\s+20\d{2})/g)]
+    .map((match) => parseIsharesDate(match[1] ?? ""))
+    .filter((date): date is string => date !== null)
+    .sort();
+  const cutoffDate = rowCutoff ?? embeddedDates.at(-1) ?? null;
   return { stocks, cutoffDate };
 }
 
@@ -365,12 +372,7 @@ async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: C
   if (parsed.stocks.length < minimum) {
     throw new Error("BlackRock EEM workbook: " + parsed.stocks.length + " acciones válidas; mínimo " + minimum);
   }
-  if (!parsed.cutoffDate) {
-    const sheet = [...xml.matchAll(/<ss:Worksheet\b([^>]*)>([\s\\S]*?)<\/ss:Worksheet>/gi)]
-      .find((match) => /\bss:Name="Holdings"/i.test(match[1] ?? ""));
-    const preview = (sheet?.[2] ?? "").match(/<ss:Row\b[^>]*>[\s\\S]*?<\/ss:Row>/i)?.[0] ?? "";
-    throw new Error("BlackRock EEM workbook: no declara fecha As Of Date; header=" + JSON.stringify(parsed.stocks.slice(0, 2)) + "; metadata=" + preview.slice(0, 1200));
-  }
+  if (!parsed.cutoffDate) throw new Error("BlackRock EEM workbook: no declara fecha de corte");
   return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate };
 }
 
