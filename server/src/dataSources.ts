@@ -202,14 +202,22 @@ export function parseNportXml(xml: string): ConstituentRecord[] {
   const holdings: ConstituentRecord[] = [];
   for (const match of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?invstOrSec\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?invstOrSec>/gi)) {
     const block = match[1] ?? "";
-    const name = xmlValue(block, "name") ?? xmlValue(block, "title") ?? "";
+    // Los derivados pueden incluir el ticker del subyacente dentro de
+    // derivativeInfo; no deben convertirse en constituyentes del índice.
+    if (/<(?:[A-Za-z0-9_-]+:)?derivativeInfo\b/i.test(block)) continue;
+    const nameValue = xmlValue(block, "name") ?? "";
+    const title = xmlValue(block, "title") ?? "";
+    const name = !nameValue || nameValue.toUpperCase() === "N/A" ? title : nameValue;
+    const identifiers = block.match(/<(?:[A-Za-z0-9_-]+:)?identifiers\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?identifiers>/i)?.[1] ?? block;
     // En el XML SEC real el ticker suele ser un elemento vacío con atributo
-    // value: <ticker value="FIX"/>. No es un nodo de texto.
-    const tickerAttribute = block.match(/<(?:[A-Za-z0-9_-]+:)?ticker\b[^>]*\bvalue="([^"]+)"/i)?.[1] ?? "";
-    const tickerText = xmlValue(block, "ticker") ?? "";
-    let ticker = /^[A-Z][A-Z0-9.-]{0,14}$/i.test(tickerAttribute)
-      ? tickerAttribute : tickerText;
-    const otherMatches = [...block.matchAll(/<(?:[A-Za-z0-9_-]+:)?other\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?other>)/gi)];
+    // value: <ticker value="FIX"/>. Puede haber varios, así que se elige el
+    // primer símbolo simple y se ignoran contratos/opciones con texto complejo.
+    const tickerAttributes = [...identifiers.matchAll(/<(?:[A-Za-z0-9_-]+:)?ticker\b[^>]*\bvalue="([^"]+)"/gi)]
+      .map((item) => item[1] ?? "");
+    let ticker = tickerAttributes.find((value) => /^[A-Z][A-Z0-9.-]{0,14}$/i.test(value)) ?? "";
+    const tickerText = xmlValue(identifiers, "ticker") ?? "";
+    if (!ticker && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(tickerText)) ticker = tickerText;
+    const otherMatches = [...identifiers.matchAll(/<(?:[A-Za-z0-9_-]+:)?other\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?other>)/gi)];
     for (const other of otherMatches) {
       if (ticker) break;
       const attrs = other[1] ?? "";
@@ -224,9 +232,7 @@ export function parseNportXml(xml: string): ConstituentRecord[] {
         ticker = value;
       }
     }
-    if (ticker && /^[A-Z][A-Z0-9.-]{0,14}$/i.test(ticker)) {
-      holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
-    }
+    if (ticker) holdings.push({ symbol: ticker.toUpperCase(), name: name || ticker, sector: "" });
   }
   return [...new Map(holdings.map((item) => [item.symbol, item])).values()];
 }

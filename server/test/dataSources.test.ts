@@ -134,3 +134,23 @@ test("parser N-PORT lee ticker value en elementos vacíos según el XML SEC real
     { symbol: "SEC2", name: "Second Corporation", sector: "" },
   ]);
 });
+
+
+test("parser N-PORT ignora derivados y no confunde el ticker de su subyacente", () => {
+  const xml = `<root>
+    <invstOrSec>
+      <name>N/A</name><title>Option on Example Corp</title>
+      <identifiers><ticker value="2EXM 12 C50.00"/></identifiers>
+      <derivativeInfo><descRefInstrmnt><otherRefInst>
+        <identifiers><ticker value="EXM"/></identifiers>
+      </otherRefInst></descRefInstrmnt></derivativeInfo>
+    </invstOrSec>
+    <invstOrSec>
+      <name>N/A</name><title>Example Corporation</title>
+      <identifiers><ticker value="EXM"/></identifiers>
+    </invstOrSec>
+  </root>`;
+  assert.deepEqual(parseNportXml(xml), [
+    { symbol: "EXM", name: "Example Corporation", sector: "" },
+  ]);
+});
