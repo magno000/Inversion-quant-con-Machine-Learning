@@ -25,14 +25,11 @@ export type FundamentalRecord = {
 
 const INDEX_FILES: Record<string, string> = {
   "Russell 3000": "russell-3000",
-  "Russell 2000": "russell-2000",
   "Emergentes": "emerging-markets",
 };
 const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string; seriesId?: string }> = {
   // Series IDs EDGAR oficiales: identificar cada ETF sin depender del nombre renderizado.
   "Russell 3000": { cik: "0001100663", seriesName: "iShares Russell 3000 ETF", seriesId: "S000004341" },
-  // Series IDs oficiales SEC: evitan depender del formato visual del nombre.
-  "Russell 2000": { cik: "0001100663", seriesName: "iShares Russell 2000 ETF", seriesId: "S000004344" },
   "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF", seriesId: "S000004266" },
 };
 
@@ -296,7 +293,7 @@ export function isUsIndexMembership(indicesJson: string): boolean {
   try {
     const indices = JSON.parse(indicesJson) as unknown;
     if (!Array.isArray(indices)) return false;
-    const usIndices = new Set(["S&P 500", "Russell 3000", "Russell 2000", "Nasdaq 100"]);
+    const usIndices = new Set(["S&P 500", "Russell 3000", "Nasdaq 100"]);
     return indices.some((index) => typeof index === "string" && usIndices.has(index));
   } catch {
     return false;
@@ -305,7 +302,6 @@ export function isUsIndexMembership(indicesJson: string): boolean {
 
 export function minimumConstituentCount(index: string): number {
   if (index === "Russell 3000") return 2000;
-  if (index === "Russell 2000") return 1000;
   if (index === "Emergentes") return 500;
   return 20;
 }
