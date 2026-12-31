@@ -249,7 +249,7 @@ export async function loadLocalConstituents(index: string): Promise<{ stocks: Co
 }
 
 function xmlValue(xml: string, tag: string): string | null {
-  const match = xml.match(new RegExp("<(?:[A-Za-z0-9_-]+:)?" + tag + "(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?" + tag + ">", "i"));
+  const match = xml.match(new RegExp("<(?:[A-Za-z0-9_-]+:)?" + tag + "(?:\s[^>]*)?>([\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?" + tag + ">", "i"));
   return match?.[1] ? decodeXml(match[1].replace(/<[^>]+>/g, "").trim()) : null;
 }
 
@@ -366,9 +366,9 @@ async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: C
     throw new Error("BlackRock EEM workbook: " + parsed.stocks.length + " acciones válidas; mínimo " + minimum);
   }
   if (!parsed.cutoffDate) {
-    const sheet = [...xml.matchAll(/<ss:Worksheet\\b([^>]*)>([\\s\\S]*?)<\\/ss:Worksheet>/gi)]
-      .find((match) => /\\bss:Name="Holdings"/i.test(match[1] ?? ""));
-    const preview = (sheet?.[2] ?? "").match(/<ss:Row\\b[^>]*>[\\s\\S]*?<\\/ss:Row>/i)?.[0] ?? "";
+    const sheet = [...xml.matchAll(/<ss:Worksheet\b([^>]*)>([\s\\S]*?)<\/ss:Worksheet>/gi)]
+      .find((match) => /\bss:Name="Holdings"/i.test(match[1] ?? ""));
+    const preview = (sheet?.[2] ?? "").match(/<ss:Row\b[^>]*>[\s\\S]*?<\/ss:Row>/i)?.[0] ?? "";
     throw new Error("BlackRock EEM workbook: no declara fecha As Of Date; header=" + JSON.stringify(parsed.stocks.slice(0, 2)) + "; metadata=" + preview.slice(0, 1200));
   }
   return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate };
