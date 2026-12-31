@@ -357,7 +357,7 @@ export function minimumConstituentCount(index: string): number {
   return 20;
 }
 
-async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string } | null> {
+async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string; provider: string } | null> {
   const url = "https://www.blackrock.com/varnish-api/blk-one01-product-data/product-data/api/v1/get-fund-document?appType=PRODUCT_PAGE&appSubType=ISHARES&targetSite=us-ishares&locale=en_US&portfolioId=239637&component=fundDownload&userType=individual";
   const response = await fetch(url, {
     headers: {
@@ -373,10 +373,10 @@ async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: C
     throw new Error("BlackRock EEM workbook: " + parsed.stocks.length + " acciones válidas; mínimo " + minimum);
   }
   if (!parsed.cutoffDate) throw new Error("BlackRock EEM workbook: no declara fecha de corte");
-  return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate };
+  return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate, provider: "BlackRock/iShares (EEM holdings workbook)" };
 }
 
-async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
+async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string; provider: string }> {
   const fundConfig = SEC_FUND_CONFIG[index];
   if (!fundConfig) throw new Error("SEC N-PORT no está configurado para " + index);
   const { cik, seriesName } = fundConfig;
@@ -422,11 +422,18 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   // Se conserva la caché y se valida contra el filing más reciente de ESTA serie,
   // no contra el último reportDate de todo el registrante (los fondos pueden
   // tener cierres fiscales distintos, como EEM frente a iShares Trust).
-  let cached: { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number } | null = null;
+  let cached: { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number; provider: string } | null = null;
   try {
-    cached = JSON.parse(await readFile(cachePath, "utf8")) as {
-      stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number;
+    const parsedCache = JSON.parse(await readFile(cachePath, "utf8")) as {
+      stocks?: ConstituentRecord[]; cutoffDate?: string; filed?: string; cachedAt?: number; provider?: string;
     };
+    // Se descartan cachés anteriores sin proveedor explícito: podrían contener
+    // el workbook de BlackRock y no deben etiquetarse como SEC N-PORT.
+    if (parsedCache.provider === "SEC N-PORT" && Array.isArray(parsedCache.stocks)
+      && parsedCache.cutoffDate && parsedCache.filed && parsedCache.cachedAt) {
+      cached = { stocks: parsedCache.stocks, cutoffDate: parsedCache.cutoffDate,
+        filed: parsedCache.filed, cachedAt: parsedCache.cachedAt, provider: "SEC N-PORT" };
+    }
   } catch { /* caché ausente, antigua o dañada */ }
 
   // Para Emergentes se prioriza el workbook de posiciones publicado por BlackRock.
@@ -436,8 +443,8 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     try {
       const result = await loadIsharesEmergingHoldings(minimum);
       if (result) {
-        await mkdir(cacheDir, { recursive: true });
-        await writeFile(cachePath, JSON.stringify({ ...result, cachedAt: Date.now() }), "utf8");
+        // El workbook BlackRock no es un filing SEC: no se guarda en la caché
+        // sec-nport ni se asigna filed como fecha de publicación.
         return result;
       }
     } catch (error) {
@@ -492,6 +499,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
             cutoffDate: String(filing.report),
             filed: String(filing.filed),
             cachedAt: Date.now(),
+            provider: "SEC N-PORT",
           };
         }
         return null;
@@ -544,7 +552,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         ).map(({ assetClass: _assetClass, ...record }) => [record.symbol, record]))].map(([, record]) => record);
         const cutoffDate = parseIsharesCutoffDate(csv);
         if (stocks.length >= minimum && cutoffDate) {
-          const result = { stocks, cutoffDate, filed: cutoffDate, cachedAt: Date.now() };
+          const result = { stocks, cutoffDate, filed: cutoffDate, cachedAt: Date.now(), provider: "iShares CSV" };
           await mkdir(cacheDir, { recursive: true });
           await writeFile(cachePath, JSON.stringify(result), "utf8");
           return result;
@@ -556,7 +564,7 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     + " con al menos " + minimum + " tickers explícitos entre los " + maxCandidates
     + " encabezados recientes revisados; se continúa con el fallback de archivo local.");
 }
-export async function loadSecNportConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
+export async function loadSecNportConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string; provider: string }> {
   return secNport(index);
 }
 
