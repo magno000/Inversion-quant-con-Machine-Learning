@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildProviderMetadata,
   filterPointInTime,
+  isUsIndexMembership,
   minimumConstituentCount,
+  parseInlineXbrl,
   parseNportXml,
   secRequestHeaders,
   selectNportXmlDocument,
@@ -91,4 +93,31 @@ test("SEC Company Facts conserva compatibilidad sin SEC_USER_AGENT configurado",
     if (previous === undefined) delete process.env.SEC_USER_AGENT;
     else process.env.SEC_USER_AGENT = previous;
   }
+});
+
+
+test("clasificación geográfica usa pertenencia al índice, no un punto en el ticker", () => {
+  assert.equal(isUsIndexMembership(JSON.stringify(["S&P 500"])), true);
+  assert.equal(isUsIndexMembership(JSON.stringify(["Russell 2000"])), true);
+  assert.equal(isUsIndexMembership(JSON.stringify(["STOXX Europe 600"])), false);
+  assert.equal(isUsIndexMembership("not-json"), false);
+});
+
+test("parser ESEF acepta namespaces XBRL y descarta hechos dimensionales", () => {
+  const xhtml = \`<xbrli:xbrl>
+    <xbrli:context id="consolidated">
+      <xbrli:entity><xbrli:identifier>5493001KJTIIGC8Y1R12</xbrli:identifier></xbrli:entity>
+      <xbrli:period><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period>
+    </xbrli:context>
+    <xbrli:context id="segment">
+      <xbrli:entity><xbrli:identifier>5493001KJTIIGC8Y1R12</xbrli:identifier>
+        <xbrli:segment><xbrldi:explicitMember dimension="ifrs-full:OperatingSegmentsAxis">ifrs-full:EuropeMember</xbrldi:explicitMember></xbrli:segment>
+      </xbrli:entity>
+      <xbrli:period><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period>
+    </xbrli:context>
+    <ix:nonFraction name="ifrs-full:Revenue" contextRef="consolidated" scale="3">1,250</ix:nonFraction>
+    <ix:nonFraction name="ifrs-full:Revenue" contextRef="segment" scale="3">400</ix:nonFraction>
+  </xbrli:xbrl>\`;
+  const facts = parseInlineXbrl(xhtml);
+  assert.deepEqual(facts.get("Revenue"), [{ end: "2024-12-31", value: 1250000 }]);
 });

@@ -7,7 +7,7 @@
 import { eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
-import { buildProviderMetadata, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
+import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
 
 export type Constituent = {
   symbol: string; name: string; sector: string; index: string;
@@ -410,17 +410,17 @@ export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
   if (!pending.length) return { attempted: 0, ok: 0, failed: 0,
     withFundamentals: rows.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
     total: rows.length, sources: {}, estimatedPublicationDates: 0 };
-  const usPending = pending.some((row) => !row.symbol.includes("."));
+  const usPending = pending.some((row) => isUsIndexMembership(row.indicesJson));
   const ciks = usPending ? await cikMap() : new Map<string, number>();
   let ok = 0, failed = 0, estimatedPublicationDates = 0;
   const sources: Record<string, number> = {};
   for (const row of pending) {
     try {
       let points: FundamentalPoint[];
-      if (row.symbol.includes(".")) {
+      if (!isUsIndexMembership(row.indicesJson)) {
         points = await loadNonUsFundamentals(row.symbol);
       } else {
-        const cik = ciks.get(row.symbol.replace("-", "."));
+        const cik = ciks.get(row.symbol.toUpperCase()) ?? ciks.get(row.symbol.replace(/-/g, ".")) ?? ciks.get(row.symbol.replace(/\./g, "-"));
         if (!cik) throw new Error("sin CIK en SEC EDGAR");
         points = await fetchFundamentals(cik);
         points = points.map((point) => ({ ...point, source: "SEC Company Facts", publicationEstimated: false }));

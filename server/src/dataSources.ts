@@ -241,6 +241,17 @@ export function selectNportXmlDocument(items: unknown[]): string | null {
     ?? null;
 }
 
+export function isUsIndexMembership(indicesJson: string): boolean {
+  try {
+    const indices = JSON.parse(indicesJson) as unknown;
+    if (!Array.isArray(indices)) return false;
+    const usIndices = new Set(["S&P 500", "Russell 3000", "Russell 2000", "Nasdaq 100"]);
+    return indices.some((index) => typeof index === "string" && usIndices.has(index));
+  } catch {
+    return false;
+  }
+}
+
 export function minimumConstituentCount(index: string): number {
   if (index === "Russell 3000") return 2000;
   if (index === "Russell 2000") return 1000;
@@ -345,18 +356,24 @@ export async function loadSecNportConstituents(index: string): Promise<{ stocks:
   return secNport(index);
 }
 
-function parseInlineXbrl(xml: string): Map<string, { end: string; value: number }[]> {
+export function parseInlineXbrl(xml: string): Map<string, { end: string; value: number }[]> {
   const contexts = new Map<string, string>();
-  for (const match of xml.matchAll(/<context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/context>/gi)) {
-    const end = match[2]?.match(/<(?:endDate|instant)>(\d{4}-\d{2}-\d{2})<\/(?:endDate|instant)>/i)?.[1];
+  // ESEF emplea habitualmente prefijos xbrli:/xbrldi:. Los contextos
+  // dimensionales (segment/scenario) se excluyen para no mezclar segmentos
+  // de negocio con estados financieros consolidados.
+  for (const match of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?context>/gi)) {
+    const body = match[2] ?? "";
+    if (/<(?:[A-Za-z0-9_-]+:)?(?:explicitMember|typedMember)\b/i.test(body)) continue;
+    const end = body.match(/<(?:[A-Za-z0-9_-]+:)?(?:endDate|instant)>(\d{4}-\d{2}-\d{2})<\/(?:[A-Za-z0-9_-]+:)?(?:endDate|instant)>/i)?.[1];
     if (end) contexts.set(match[1] ?? "", end);
   }
   const facts = new Map<string, { end: string; value: number }[]>();
-  for (const match of xml.matchAll(/<(?:ix:)?nonfraction\b([^>]*)>([\s\S]*?)<\/(?:ix:)?nonfraction>/gi)) {
+  for (const match of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?nonfraction\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?nonfraction>/gi)) {
     const attrs = match[1] ?? "", context = attrs.match(/\bcontextRef="([^"]+)"/)?.[1] ?? "";
     const name = attrs.match(/\bname="([^"]+)"/)?.[1]?.split(":").pop() ?? "";
     const end = contexts.get(context);
-    const value = Number(decodeXml((match[2] ?? "").replace(/<[^>]+>/g, "").trim()).replace(/,/g, ""));
+    const raw = decodeXml((match[2] ?? "").replace(/<[^>]+>/g, "").trim()).replace(/[\s,\u00a0]/g, "");
+    const value = Number(raw);
     if (!name || !end || !Number.isFinite(value)) continue;
     const scale = Number(attrs.match(/\bscale="(-?\d+)"/)?.[1] ?? 0);
     const sign = attrs.match(/\bsign="(-)"/)?.[1] ? -1 : 1;
