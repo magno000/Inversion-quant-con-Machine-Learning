@@ -365,7 +365,12 @@ async function loadIsharesEmergingHoldings(minimum: number): Promise<{ stocks: C
   if (parsed.stocks.length < minimum) {
     throw new Error("BlackRock EEM workbook: " + parsed.stocks.length + " acciones válidas; mínimo " + minimum);
   }
-  if (!parsed.cutoffDate) throw new Error("BlackRock EEM workbook: no declara fecha As Of Date");
+  if (!parsed.cutoffDate) {
+    const sheet = [...xml.matchAll(/<ss:Worksheet\\b([^>]*)>([\\s\\S]*?)<\\/ss:Worksheet>/gi)]
+      .find((match) => /\\bss:Name="Holdings"/i.test(match[1] ?? ""));
+    const preview = (sheet?.[2] ?? "").match(/<ss:Row\\b[^>]*>[\\s\\S]*?<\\/ss:Row>/i)?.[0] ?? "";
+    throw new Error("BlackRock EEM workbook: no declara fecha As Of Date; header=" + JSON.stringify(parsed.stocks.slice(0, 2)) + "; metadata=" + preview.slice(0, 1200));
+  }
   return { stocks: parsed.stocks, cutoffDate: parsed.cutoffDate, filed: parsed.cutoffDate };
 }
 
