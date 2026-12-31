@@ -35,6 +35,18 @@ test("fallback: rechaza resultados incompletos y usa archivo local", async () =>
   assert.equal(result.provider, "local");
 });
 
+test("BlackRock Emergentes usa fecha de corte y no inventa fecha de publicación", () => {
+  const metadata = buildProviderMetadata(
+    "BlackRock/iShares (EEM holdings workbook)",
+    "2026-12-30",
+    null,
+    new Date("2026-12-31T00:00:00Z"),
+  );
+  assert.equal(metadata.publicationDate, null);
+  assert.equal(metadata.delayBasis, "cutoff");
+  assert.equal(metadata.delayDays, 1);
+});
+
 test("filtro point-in-time excluye datos publicados después de la fecha de evaluación", () => {
   const points = [
     { filed: "2024-03-01", value: 1 },
