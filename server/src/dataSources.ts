@@ -312,17 +312,16 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   ).sort((a, b) =>
     String(b.report).localeCompare(String(a.report)) || String(b.filed).localeCompare(String(a.filed)),
   );
-  if (!candidates.length) throw new Error("SEC submissions no contiene filings NPORT-P recientes para iShares Trust");
-  const latestReportDate = String(candidates[0]?.report);
+  if (!candidates.length) throw new Error("SEC submissions no contiene filings NPORT-P recientes para " + seriesName);
 
-  // La caché se invalida cuando SEC publica un periodo de referencia más nuevo.
+  // Se conserva la caché y se valida contra el filing más reciente de ESTA serie,
+  // no contra el último reportDate de todo el registrante (los fondos pueden
+  // tener cierres fiscales distintos, como EEM frente a iShares Trust).
+  let cached: { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number } | null = null;
   try {
-    const cached = JSON.parse(await readFile(cachePath, "utf8")) as {
+    cached = JSON.parse(await readFile(cachePath, "utf8")) as {
       stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number;
     };
-    if (cached.cutoffDate >= latestReportDate
-      && cached.stocks.length >= minimum
-      && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
   } catch { /* caché ausente, antigua o dañada */ }
 
   // El CIK de iShares Trust contiene cientos de series. Se revisan hasta
@@ -347,6 +346,12 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         if (!filingIndexResponse.ok) return null;
         const filingIndexHtml = await filingIndexResponse.text();
         if (!filingIndexHtml.includes(seriesName)) return null;
+
+        if (cached
+          && cached.cutoffDate >= String(filing.report)
+          && cached.filed >= String(filing.filed)
+          && cached.stocks.length >= minimum
+          && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
 
         const response = await fetch(nportXmlDocumentUrl(baseUrl), {
           headers, signal: AbortSignal.timeout(15000),
