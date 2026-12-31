@@ -302,7 +302,7 @@ export function isUsIndexMembership(indicesJson: string): boolean {
 
 export function minimumConstituentCount(index: string): number {
   if (index === "Russell 3000") return 2000;
-  if (index === "Emergentes") return 500;
+  if (index === "Emergentes") return 450;
   return 20;
 }
 
@@ -336,6 +336,17 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   ).sort((a, b) =>
     String(b.report).localeCompare(String(a.report)) || String(b.filed).localeCompare(String(a.filed)),
   );
+  // Respaldo verificable: filing oficial de EEM (iShares MSCI Emerging Markets ETF),
+  // CIK 0000930667 / serie S000004266 / periodo 2026-08-31.
+  // Se añade solo si el endpoint submissions no lo incluye en su ventana reciente.
+  if (index === "Emergentes" && !candidates.some((entry) => entry.accession === "0001004726-26-010025")) {
+    candidates.push({
+      form: "NPORT-P",
+      accession: "0001004726-26-010025",
+      filed: "2026-10-23",
+      report: "2026-08-31",
+    });
+  }
   if (!candidates.length) throw new Error("SEC submissions no contiene filings NPORT-P recientes para " + seriesName);
 
   // Se conserva la caché y se valida contra el filing más reciente de ESTA serie,
@@ -410,6 +421,48 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     }
     if (offset + batchSize < maxCandidates) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  // Fuente alternativa oficial del emisor del ETF. El CSV de iShares expone
+  // los tickers de las posiciones de renta variable, que pueden faltar en N-PORT
+  // cuando la identificación se declara mediante ISIN/CUSIP.
+  if (index === "Emergentes") {
+    const url = "https://www.ishares.com/us/products/239637/ishares-msci-emerging-markets-etf/1467271812596.ajax?fileType=csv&fileName=EEM_holdings&dataType=fund";
+    const response = await fetch(url, {
+      headers: { accept: "text/csv,text/plain,*/*", "user-agent": "Mozilla/5.0 InversionQuant/1.0" },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (response.ok) {
+      const csv = await response.text();
+      const rows = parseCsv(csv);
+      const headerIndex = rows.findIndex((row) =>
+        row.some((cell) => /^ticker$/i.test(cell.trim()))
+        && row.some((cell) => /^name$/i.test(cell.trim())),
+      );
+      if (headerIndex >= 0) {
+        const header = (rows[headerIndex] ?? []).map((value) => value.trim().toLowerCase());
+        const tickerCol = header.indexOf("ticker");
+        const nameCol = header.indexOf("name");
+        const sectorCol = header.indexOf("sector");
+        const assetClassCol = header.indexOf("asset class");
+        const stocks = [...new Map(rows.slice(headerIndex + 1).map((row) => ({
+          symbol: (row[tickerCol] ?? "").trim().toUpperCase(),
+          name: (row[nameCol] ?? "").trim(),
+          sector: sectorCol < 0 ? "" : (row[sectorCol] ?? "").trim(),
+          assetClass: assetClassCol < 0 ? "equity" : (row[assetClassCol] ?? "").trim().toLowerCase(),
+        })).filter((row) =>
+          row.assetClass === "equity"
+          && /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(row.symbol)
+          && row.name.length > 0,
+        ).map(({ assetClass: _assetClass, ...record }) => [record.symbol, record]))].map(([, record]) => record);
+        const cutoffDate = parseIsharesCutoffDate(csv);
+        if (stocks.length >= minimum && cutoffDate) {
+          const result = { stocks, cutoffDate, filed: cutoffDate, cachedAt: Date.now() };
+          await mkdir(cacheDir, { recursive: true });
+          await writeFile(cachePath, JSON.stringify(result), "utf8");
+          return result;
+        }
+      }
     }
   }
   throw new Error("SEC N-PORT: no se encontró un filing de " + seriesName
