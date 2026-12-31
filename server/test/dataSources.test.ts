@@ -1,3 +1,4 @@
+import "../src/env.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -5,6 +6,7 @@ import {
   filterPointInTime,
   isUsIndexMembership,
   minimumConstituentCount,
+  loadSecNportConstituents,
   nportXmlDocumentUrl,
   nportFilingMatchesSeries,
   parseInlineXbrl,
@@ -87,6 +89,34 @@ test("SEC N-PORT identifica la serie por su ID EDGAR aunque el nombre esté form
   );
 });
 
+test("SEC N-PORT identifica Russell 3000 por su Series ID oficial", () => {
+  assert.equal(
+    nportFilingMatchesSeries("<SERIES-ID>S000004341</SERIES-ID>", "iShares Russell 3000 ETF", "S000004341"),
+    true,
+  );
+  assert.equal(
+    nportFilingMatchesSeries("<SERIES-ID>S000004344</SERIES-ID>", "iShares Russell 3000 ETF", "S000004341"),
+    false,
+  );
+});
+
+
+
+const runSecIntegration = process.env.RUN_SEC_NPORT_INTEGRATION === "1";
+
+test("integración real SEC N-PORT: recupera los tres universos con cobertura mínima", {
+  skip: !runSecIntegration,
+}, async () => {
+  assert.ok(process.env.SEC_USER_AGENT?.trim(), "Configura SEC_USER_AGENT con aplicación y correo de contacto");
+  for (const index of ["Russell 3000", "Russell 2000", "Emergentes"]) {
+    const result = await loadSecNportConstituents(index);
+    assert.ok(
+      result.stocks.length >= minimumConstituentCount(index),
+      `${index}: ${result.stocks.length} tickers, mínimo ${minimumConstituentCount(index)}`,
+    );
+    console.log(`SEC N-PORT ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; filing ${result.filed}`);
+  }
+});
 
 test("los mínimos de cobertura evitan validar universos parciales como índices completos", () => {
   assert.equal(minimumConstituentCount("Russell 3000"), 2000);

@@ -29,7 +29,8 @@ const INDEX_FILES: Record<string, string> = {
   "Emergentes": "emerging-markets",
 };
 const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string; seriesId?: string }> = {
-  "Russell 3000": { cik: "0001100663", seriesName: "iShares Russell 3000 ETF" },
+  // Series IDs EDGAR oficiales: identificar cada ETF sin depender del nombre renderizado.
+  "Russell 3000": { cik: "0001100663", seriesName: "iShares Russell 3000 ETF", seriesId: "S000004341" },
   // Series IDs oficiales SEC: evitan depender del formato visual del nombre.
   "Russell 2000": { cik: "0001100663", seriesName: "iShares Russell 2000 ETF", seriesId: "S000004344" },
   "Emergentes": { cik: "0000930667", seriesName: "iShares MSCI Emerging Markets ETF", seriesId: "S000004266" },
@@ -351,28 +352,25 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
     };
   } catch { /* caché ausente, antigua o dañada */ }
 
-  // El CIK de iShares Trust contiene cientos de series. Se revisan hasta
-  // 500 fichas pequeñas en lotes de cuatro; solo se descarga el XML de la serie
-  // objetivo. El ritmo se mantiene por debajo del límite SEC de 10 req/s.
-  const maxCandidates = 500;
-  const batchSize = 4;
-  for (let offset = 0; offset < Math.min(candidates.length, maxCandidates); offset += batchSize) {
+  // Los índices HTML completos son pesados y duplican peticiones. El endpoint
+  // index-headers.html contiene SERIES-ID y los metadatos de presentación en
+  // una respuesta pequeña; se consulta primero y solo se descarga el XML del
+  // filing exacto. Se limita el ritmo a 8 peticiones/segundo (límite SEC: 10).
+  const maxCandidates = Math.min(candidates.length, 1000);
+  const batchSize = 8;
+  for (let offset = 0; offset < maxCandidates; offset += batchSize) {
     const batch = candidates.slice(offset, offset + batchSize);
     const results = await Promise.all(batch.map(async (filing) => {
       try {
         const accession = String(filing.accession).replace(/-/g, "");
         const baseUrl = "https://www.sec.gov/Archives/edgar/data/" + Number(cik) + "/" + accession;
-        let filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.htm", {
-          headers, signal: AbortSignal.timeout(10000),
+        const headerUrl = baseUrl + "/" + String(filing.accession) + "-index-headers.html";
+        const headerResponse = await fetch(headerUrl, {
+          headers, signal: AbortSignal.timeout(8000),
         });
-        if (!filingIndexResponse.ok) {
-          filingIndexResponse = await fetch(baseUrl + "/" + String(filing.accession) + "-index.html", {
-            headers, signal: AbortSignal.timeout(10000),
-          });
-        }
-        if (!filingIndexResponse.ok) return null;
-        const filingIndexHtml = await filingIndexResponse.text();
-        if (!nportFilingMatchesSeries(filingIndexHtml, seriesName, fundConfig.seriesId)) return null;
+        if (!headerResponse.ok) return null;
+        const filingHeaders = await headerResponse.text();
+        if (!nportFilingMatchesSeries(filingHeaders, seriesName, fundConfig.seriesId)) return null;
 
         if (cached
           && cached.cutoffDate >= String(filing.report)
@@ -380,19 +378,29 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
           && cached.stocks.length >= minimum
           && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
 
-        const response = await fetch(nportXmlDocumentUrl(baseUrl, filingIndexHtml), {
-          headers, signal: AbortSignal.timeout(15000),
-        });
-        if (!response.ok) return null;
-        const xml = await response.text();
-        const stocks = parseNportXml(xml);
-        if (stocks.length < minimum) return null;
-        return {
-          stocks,
-          cutoffDate: String(filing.report),
-          filed: String(filing.filed),
-          cachedAt: Date.now(),
-        };
+        // SEC publica primary_doc.xml tanto en la raíz como, en filings
+        // recientes, bajo xslFormNPORT-P_X01. Probar ambas rutas evita depender
+        // del HTML de presentación y mantiene compatibilidad histórica.
+        const xmlUrls = [
+          baseUrl + "/xslFormNPORT-P_X01/primary_doc.xml",
+          baseUrl + "/primary_doc.xml",
+        ];
+        for (const xmlUrl of xmlUrls) {
+          const response = await fetch(xmlUrl, {
+            headers, signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) continue;
+          const xml = await response.text();
+          const stocks = parseNportXml(xml);
+          if (stocks.length < minimum) continue;
+          return {
+            stocks,
+            cutoffDate: String(filing.report),
+            filed: String(filing.filed),
+            cachedAt: Date.now(),
+          };
+        }
+        return null;
       } catch {
         // Un filing inaccesible no impide revisar el siguiente.
         return null;
@@ -404,13 +412,13 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
       await writeFile(cachePath, JSON.stringify(result), "utf8");
       return result;
     }
-    if (offset + batchSize < Math.min(candidates.length, maxCandidates)) {
+    if (offset + batchSize < maxCandidates) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
-  throw new Error("SEC N-PORT: no se encontró el XML estructurado de " + seriesName
+  throw new Error("SEC N-PORT: no se encontró un filing de " + seriesName
     + " con al menos " + minimum + " tickers explícitos entre los " + maxCandidates
-    + " filings recientes revisados; se continúa con el fallback de archivo local.");
+    + " encabezados recientes revisados; se continúa con el fallback de archivo local.");
 }
 export async function loadSecNportConstituents(index: string): Promise<{ stocks: ConstituentRecord[]; cutoffDate: string; filed: string }> {
   return secNport(index);
