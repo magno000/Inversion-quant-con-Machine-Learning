@@ -42,7 +42,6 @@ const REGIME_RETURNS = [
   { asset: "REITs EE. UU. *", regime: 9.7, all: 3.5 },
   { asset: "Nasdaq ●", regime: 9.0, all: 4.1 },
   { asset: "Plata *", regime: 8.2, all: 4.0 },
-  { asset: "Russell 2000 ●", regime: 7.7, all: 4.0 },
   { asset: "Growth EE. UU. *", regime: 7.6, all: 5.8 },
   { asset: "Energía", regime: 7.5, all: 4.0 },
   { asset: "S&P 500 ●", regime: 7.3, all: 4.0 },
