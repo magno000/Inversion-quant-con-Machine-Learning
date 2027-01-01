@@ -451,7 +451,7 @@ async function fetchFundamentals(cik: number): Promise<FundamentalPoint[]> {
 export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
-  const pending = rows.filter((row) => row.fundamentalsJson === "null").slice(0, batchSize);
+  const pending = rows.filter((row) => row.fundamentalsJson === "null" || row.fundamentalsJson === "[]").slice(0, batchSize);
   if (!pending.length) return { attempted: 0, ok: 0, failed: 0,
     withFundamentals: rows.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
     total: rows.length, sources: {}, estimatedPublicationDates: 0 };
@@ -480,10 +480,9 @@ export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
         if (point.publicationEstimated) estimatedPublicationDates++;
       }
     } catch {
+      // Mantener pendiente el símbolo: un proveedor temporalmente caído o
+      // una clave añadida después deben poder reintentarse en el siguiente lote.
       failed++;
-      await db.update(schema.stockData).set({
-        fundamentalsJson: "[]", updatedAt: new Date(),
-      }).where(eq(schema.stockData.symbol, row.symbol));
     }
     await new Promise((r) => setTimeout(r, 150));
   }
