@@ -241,6 +241,9 @@ export type ActionResponses = {
   loadStockFundamentals: { progress: Record<string, unknown> };
   getForest: { result: ForestResult | null };
   runForest: { result: ForestResult; runId: number | null };
+  startForestJob: { jobId: string };
+  getForestJob: { job: { jobId: string; status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted"; progress?: { phase: string; year: number; completedYears: number; totalYears: number; message: string }; result?: ForestResult; error?: string; runId?: number | null } | null };
+  cancelForestJob: { accepted: boolean };
   searchResearch: {
     results: {
       title: string;
@@ -360,6 +363,9 @@ export const api = {
   loadStockFundamentals: (args: { batchSize: number }) => call("loadStockFundamentals", args),
   getForest: (args: Record<string, never>) => call("getForest", args),
   runForest: (args: Record<string, number | boolean>) => call("runForest", args),
+  startForestJob: (args: { minYears: number; topN: number; costBps: number; backtestYears: number; boTrials: number; save: boolean }) => call("startForestJob", args),
+  getForestJob: (args: Record<string, never>) => call("getForestJob", args),
+  cancelForestJob: (args: { jobId: string }) => call("cancelForestJob", args),
   getMacro: (args: Record<string, never>) => call("getMacro", args),
   refreshMacro: (args: Record<string, never>) => call("refreshMacro", args),
   runMacroBacktest: (args: { costBps: number; save: boolean }) =>

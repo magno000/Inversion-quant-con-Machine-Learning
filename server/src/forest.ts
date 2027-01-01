@@ -285,7 +285,12 @@ function subsample(samples: Sample[], max: number, seed: number): Sample[] {
   return idx.slice(0, max).map((i) => samples[i]!).filter(Boolean);
 }
 
-export async function runForest(ctx: Ctx, p: ForestParams) {
+export type ForestProgress = { phase: string; year: number; completedYears: number; totalYears: number; message: string };
+export type ForestExecution = {
+  onProgress?: (progress: ForestProgress) => Promise<void>;
+  isCancelled?: () => boolean;
+};
+export async function runForest(ctx: Ctx, p: ForestParams, execution: ForestExecution = {}) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
   const stocks: Stock[] = rows.filter((r) => r.priceStatus === "ok").map((r) => ({
@@ -328,6 +333,9 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
   const byMonth = buildSamples(stocks, months, spyRet, p.minYears * 12);
   const lastIdx = months.length - 1;
   const firstTestYear = Number(months[lastIdx]?.slice(0, 4)) - p.backtestYears + 1;
+  const lastTestYear = Number(months[lastIdx]?.slice(0, 4));
+  const totalYears = Math.max(0, lastTestYear - firstTestYear + 1);
+  let completedYears = 0;
   const oos: { prob: number; y: number }[] = [];
   const curve: Record<string, unknown>[] = [];
   const stratRets: number[] = [], spyRets: number[] = [], balRets: number[] = [];
@@ -343,15 +351,24 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
     const nxt = st?.prices[months[sample.monthIdx + 1] ?? ""];
     return cur && nxt ? nxt / cur - 1 : null;
   };
-  for (let year = firstTestYear; year <= Number(months[lastIdx]?.slice(0, 4)); year++) {
+  for (let year = firstTestYear; year <= lastTestYear; year++) {
+    if (execution.isCancelled?.()) throw new Error("FOREST_JOB_CANCELLED");
+    await execution.onProgress?.({ phase: "training", year, completedYears, totalYears,
+      message: "Preparando entrenamiento y validación del ejercicio " + year });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const testIdx = months.map((m, i) => Number(m.slice(0, 4)) === year ? i : -1)
       .filter((i) => i >= 0 && i < lastIdx);
-    if (!testIdx.length) continue;
+    if (!testIdx.length) { completedYears++; continue; }
     const trainEnd = (testIdx[0] ?? 0) - 2; // purga de 1 mes
     const trainAll: Sample[] = [];
     for (let t = 0; t <= trainEnd; t++)
       for (const s of byMonth.get(t) ?? []) if (s.y >= 0) trainAll.push(s);
-    if (trainAll.length < 5000) continue;
+    if (trainAll.length < 5000) {
+      completedYears++;
+      await execution.onProgress?.({ phase: "skip", year, completedYears, totalYears,
+        message: "Ejercicio " + year + " omitido: muestra de entrenamiento insuficiente" });
+      continue;
+    }
     const valStart = trainEnd - 23;
     const boTrain = subsample(trainAll.filter((s) => s.monthIdx < valStart), 30000, year);
     const boVal = subsample(trainAll.filter((s) => s.monthIdx >= valStart), 20000, year + 1);
@@ -366,6 +383,12 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
     const calibrate = platt(oos.map((o) => o.prob), oos.map((o) => o.y));
     lastCalibrate = calibrate;
     for (const t of testIdx) {
+      if (execution.isCancelled?.()) throw new Error("FOREST_JOB_CANCELLED");
+      if (t % 3 === 0) {
+        await execution.onProgress?.({ phase: "backtest", year, completedYears, totalYears,
+          message: "Evaluando meses fuera de muestra del ejercicio " + year });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
       const candidates = (byMonth.get(t) ?? []).filter((s) => s.y >= 0);
       if (candidates.length < p.topN * 3) continue;
       const scored = candidates.map((s) => ({
@@ -388,6 +411,10 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
       curve.push({ date: months[t + 1] ?? "", equity: round(eq, 2),
         spy: round(eqSpy, 2), balanced6040: round(eqBal, 2) });
     }
+    completedYears++;
+    await execution.onProgress?.({ phase: "year-complete", year, completedYears, totalYears,
+      message: "Ejercicio " + year + " completado" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
   if (!lastForest || !curve.length)
     throw new Error("Sin años de backtest válidos: falta historia o universo");

@@ -12,7 +12,8 @@ export function stooqSymbolCandidates(symbol: string): string[] {
   const match = normalized.match(/^([A-Z0-9-]+)[.-]([A-Z]{1,3})$/);
   if (match) {
     const suffix = STOOQ_SUFFIX_BY_YAHOO[match[2] ?? ""];
-    return suffix ? [`${(match[1] ?? "").toLowerCase()}.${suffix}`] : [];
+    if (suffix) return [`${(match[1] ?? "").toLowerCase()}.${suffix}`];
+    if (normalized.includes(".")) return [];
   }
   if (/^[A-Z0-9-]+$/.test(normalized)) return [normalized.toLowerCase() + ".us"];
   return [];

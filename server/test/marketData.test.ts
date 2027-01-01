@@ -9,6 +9,7 @@ test("Stooq ticker mapping preserves European market suffixes", () => {
   assert.deepEqual(stooqSymbolCandidates("SAN.MC"), ["san.es"]);
   assert.deepEqual(stooqSymbolCandidates("UNKNOWN.XYZ"), []);
   assert.deepEqual(stooqSymbolCandidates("AAPL"), ["aapl.us"]);
+  assert.deepEqual(stooqSymbolCandidates("BRK-B"), ["brk-b.us"]);
 });
 
 test("Stooq CSV parser accepts valid monthly OHLC data and rejects invalid payloads", () => {

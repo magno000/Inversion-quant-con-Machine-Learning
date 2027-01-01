@@ -184,6 +184,8 @@ function parseJson<T>(raw: string, fallback: T): T {
   }
 }
 
+const forestJobControllers = new Map<string, AbortController>();
+
 export const Actions = {
   getState: defineAction({
     description:
@@ -854,6 +856,118 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
     request: z.object({}),
     response: z.object({ result: z.unknown().nullable() }),
     async handler(ctx) { return { result: await getStore(ctx, "forest") }; },
+  }),
+  startForestJob: defineAction({
+    description: "Inicia el entrenamiento Random Forest como trabajo de fondo persistido, con progreso por ejercicio y cancelación cooperativa.",
+    request: z.object({
+      minYears: z.number().int().min(3).max(12).default(6),
+      topN: z.number().int().min(5).max(50).default(20),
+      costBps: z.number().min(0).max(200).default(10),
+      backtestYears: z.number().int().min(2).max(15).default(8),
+      boTrials: z.number().int().min(4).max(30).default(12),
+      save: z.boolean().default(false),
+    }),
+    response: z.object({ jobId: z.string() }),
+    async handler(ctx, args) {
+      const current = await getStore<{ status?: string }>(ctx, "forest-job");
+      if (current?.status === "queued" || current?.status === "running" || current?.status === "cancelling")
+        throw new Error("Ya existe un entrenamiento activo; espera a que termine o cancélalo.");
+      const { save, ...params } = args;
+      const jobId = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      const controller = new AbortController();
+      forestJobControllers.set(jobId, controller);
+      const initial = {
+        jobId, status: "queued", params, save, progress: {
+          phase: "queued", year: 0, completedYears: 0, totalYears: 0,
+          message: "Trabajo en cola",
+        }, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      };
+      await setStore(ctx, "forest-job", initial);
+      setTimeout(() => {
+        void (async () => {
+          try {
+            await setStore(ctx, "forest-job", { ...initial, status: "running",
+              progress: { ...initial.progress, phase: "starting", message: "Inicializando el motor Random Forest" },
+              updatedAt: new Date().toISOString() });
+            const result = await runForest(ctx, params, {
+              isCancelled: () => controller.signal.aborted,
+              onProgress: async (progress) => {
+                const latest = await getStore<Record<string, unknown>>(ctx, "forest-job");
+                await setStore(ctx, "forest-job", { ...(latest ?? initial), status: "running", progress,
+                  updatedAt: new Date().toISOString() });
+              },
+            });
+            await setStore(ctx, "forest", result);
+            let runId: number | null = null;
+            if (save) {
+              const db = ctx.db();
+              const inserted = await db.insert(schema.backtestRuns).values({
+                strategyId: null, name: "Global Gradiente ML: Random Forest top-" + params.topN,
+                paramsJson: JSON.stringify({ rule: "random_forest", ...params }),
+                metricsJson: JSON.stringify({ ...result.backtest.metrics, quality: result.quality }),
+                curveJson: JSON.stringify(result.backtest.curve),
+                weightsJson: JSON.stringify(result.ranking.slice(0, params.topN)
+                  .map((r) => ({ symbol: r.symbol, weightPct: 100 / params.topN }))),
+              }).returning({ id: schema.backtestRuns.id });
+              runId = inserted[0]?.id ?? null;
+              await db.insert(schema.models).values({
+                name: "Random Forest Global Gradiente ML",
+                family: "Random Forest + optimización bayesiana GP-EI",
+                target: "Probabilidad de retorno positivo el mes siguiente",
+                features: result.featureImportance.map((f) => f.label).join(", "),
+                validation: "Walk-forward anual con purga; AUC " + String(result.quality.auc) +
+                  ", Brier " + String(result.quality.brier),
+                status: "en_validacion", notes: result.limitations.join(" "),
+              });
+            }
+            await setStore(ctx, "forest-job", { ...initial, status: "completed", result, runId,
+              progress: { phase: "completed", year: 0, completedYears: 0, totalYears: 0,
+                message: "Entrenamiento finalizado correctamente" }, updatedAt: new Date().toISOString() });
+          } catch (error) {
+            const cancelled = controller.signal.aborted || (error instanceof Error && error.message === "FOREST_JOB_CANCELLED");
+            const latest = await getStore<Record<string, unknown>>(ctx, "forest-job");
+            await setStore(ctx, "forest-job", { ...(latest ?? initial), status: cancelled ? "cancelled" : "failed",
+              error: error instanceof Error ? error.message : String(error), updatedAt: new Date().toISOString() });
+          } finally {
+            forestJobControllers.delete(jobId);
+          }
+        })();
+      }, 0);
+      return { jobId };
+    },
+  }),
+  getForestJob: defineAction({
+    description: "Consulta el estado persistido, progreso y resultado del trabajo Random Forest.",
+    request: z.object({}),
+    response: z.object({ job: z.unknown().nullable() }),
+    async handler(ctx) {
+      const job = await getStore<Record<string, unknown>>(ctx, "forest-job");
+      if (job && (job.status === "running" || job.status === "queued" || job.status === "cancelling")
+          && typeof job.jobId === "string" && !forestJobControllers.has(job.jobId)) {
+        const interrupted = { ...job, status: "interrupted",
+          error: "El proceso del servidor se reinició antes de completar el trabajo.",
+          updatedAt: new Date().toISOString() };
+        await setStore(ctx, "forest-job", interrupted);
+        return { job: interrupted };
+      }
+      return { job };
+    },
+  }),
+  cancelForestJob: defineAction({
+    description: "Solicita la cancelación cooperativa del entrenamiento Random Forest activo.",
+    request: z.object({ jobId: z.string().min(1) }),
+    response: z.object({ accepted: z.boolean() }),
+    async handler(ctx, args) {
+      const job = await getStore<Record<string, unknown>>(ctx, "forest-job");
+      if (!job || job.jobId !== args.jobId || (job.status !== "running" && job.status !== "queued"))
+        return { accepted: false };
+      const controller = forestJobControllers.get(args.jobId);
+      if (!controller) return { accepted: false };
+      controller.abort();
+      await setStore(ctx, "forest-job", { ...job, status: "cancelling",
+        updatedAt: new Date().toISOString() });
+      return { accepted: true };
+    },
   }),
   runForest: defineAction({
     description: "Entrena Random Forest + optimización bayesiana walk-forward, ranking top-50 y backtest top-N; opcionalmente guarda en laboratorio y registro de modelos.",

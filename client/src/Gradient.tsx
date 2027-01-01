@@ -49,6 +49,11 @@ export function Gradient() {
   const [assets, setAssets] = useState(6);
   const [costBps, setCostBps] = useState(10);
   const [batchSize, setBatchSize] = useState(250);
+  const [forestMinYears, setForestMinYears] = useState(6);
+  const [forestTopN, setForestTopN] = useState(20);
+  const [forestCostBps, setForestCostBps] = useState(10);
+  const [forestBacktestYears, setForestBacktestYears] = useState(8);
+  const [forestBoTrials, setForestBoTrials] = useState(12);
   const gradient = useQuery({ queryKey: ["gradient"], queryFn: () => api.getGradient({}) });
   const universe = useQuery({ queryKey: ["universe"], queryFn: () => api.getUniverseStatus({}) });
   const forest = useQuery({ queryKey: ["forest"], queryFn: () => api.getForest({}) });
@@ -68,15 +73,30 @@ export function Gradient() {
     mutationFn: () => api.loadStockFundamentals({ batchSize: 100 }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["universe"] }),
   });
-  const runForest = useMutation({
-    mutationFn: (save: boolean) => api.runForest({ save }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["forest"] }); qc.invalidateQueries({ queryKey: ["state"] }); },
+  const forestJob = useQuery({
+    queryKey: ["forest-job"],
+    queryFn: () => api.getForestJob({}),
+    refetchInterval: (query) => {
+      const status = query.state.data?.job?.status;
+      return status === "queued" || status === "running" || status === "cancelling" ? 1500 : false;
+    },
+  });
+  const startForest = useMutation({
+    mutationFn: (save: boolean) => api.startForestJob({ minYears: forestMinYears, topN: forestTopN,
+      costBps: forestCostBps, backtestYears: forestBacktestYears, boTrials: forestBoTrials, save }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["forest-job"] }),
+  });
+  const cancelForest = useMutation({
+    mutationFn: () => api.cancelForestJob({ jobId: forestJob.data?.job?.jobId ?? "" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["forest-job"] }),
   });
   const g: GradientResult | null = compute.data?.result ?? gradient.data?.result ?? null;
-  const f: ForestResult | null = runForest.data?.result ?? forest.data?.result ?? null;
+  const job = forestJob.data?.job ?? null;
+  const forestRunning = job?.status === "queued" || job?.status === "running" || job?.status === "cancelling";
+  const f: ForestResult | null = job?.status === "completed" ? job.result ?? null : forest.data?.result ?? null;
   const u = universe.data?.status;
   const estimatedFundamentals = u?.fundamentalsBySymbol?.filter((item) => item.publicationEstimated) ?? [];
-  const busy = refreshUniverse.isPending || loadPrices.isPending || loadFund.isPending;
+  const busy = refreshUniverse.isPending || loadPrices.isPending || loadFund.isPending || forestRunning;
 
   return (
     <section>
@@ -195,16 +215,43 @@ export function Gradient() {
         <button type="button" className={btn} disabled={busy} onClick={() => loadFund.mutate()}>
           {loadFund.isPending ? "Cargando fundamentales…" : "3. Cargar lote de fundamentales"}
         </button>
-        <button type="button" className={btn} disabled={runForest.isPending}
-          onClick={() => runForest.mutate(false)}>
-          {runForest.isPending ? "Entrenando…" : "4. Entrenar Random Forest"}
+        <button type="button" className={btn} disabled={(startForest.isPending || forestRunning)}
+          onClick={() => startForest.mutate(false)}>
+          {(startForest.isPending || forestRunning) ? "Entrenando…" : "4. Entrenar Random Forest"}
         </button>
-        <button type="button" className={btnPrimary} disabled={runForest.isPending}
-          onClick={() => runForest.mutate(true)}>Entrenar y guardar</button>
+        <button type="button" className={btnPrimary} disabled={(startForest.isPending || forestRunning)}
+          onClick={() => startForest.mutate(true)}>Entrenar y guardar</button>
       </div>
-      {(refreshUniverse.error || loadPrices.error || loadFund.error || runForest.error) && (
+      {forestRunning && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+          <p role="status">{job?.progress?.message ?? "Entrenamiento en curso"} · ejercicio {job?.progress?.year ?? "—"} · {job?.progress?.completedYears ?? 0}/{job?.progress?.totalYears ?? "—"} años completados.</p>
+          <button type="button" className={btn} disabled={cancelForest.isPending || job?.status === "cancelling"}
+            onClick={() => cancelForest.mutate()}>
+            {job?.status === "cancelling" || cancelForest.isPending ? "Solicitando cancelación…" : "Cancelar entrenamiento"}
+          </button>
+        </div>
+      )}
+      {job?.status === "failed" && <p className="mt-2 text-sm text-[var(--coral)]">Falló el trabajo de entrenamiento: {job.error}</p>}
+      {job?.status === "cancelled" && <p className="mt-2 text-sm text-[var(--dim)]">Entrenamiento cancelado. El último modelo completado se conserva.</p>}
+      {job?.status === "interrupted" && <p className="mt-2 text-sm text-[var(--coral)]">El servidor se reinició durante el entrenamiento; inicia un nuevo trabajo.</p>}
+      <div className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+        <label>Años mínimos de histórico<input type="number" min={3} max={12} value={forestMinYears} className={input}
+          onChange={(e) => setForestMinYears(Number(e.target.value))} /></label>
+        <label>Top N cartera<input type="number" min={5} max={50} value={forestTopN} className={input}
+          onChange={(e) => setForestTopN(Number(e.target.value))} /></label>
+        <label>Coste (pb)<input type="number" min={0} max={200} value={forestCostBps} className={input}
+          onChange={(e) => setForestCostBps(Number(e.target.value))} /></label>
+        <label>Años de backtest<input type="number" min={2} max={15} value={forestBacktestYears} className={input}
+          onChange={(e) => setForestBacktestYears(Number(e.target.value))} /></label>
+        <label>Pruebas BO<input type="number" min={4} max={30} value={forestBoTrials} className={input}
+          onChange={(e) => setForestBoTrials(Number(e.target.value))} /></label>
+      </div>
+      <p className="mt-2 text-xs text-[var(--dim)]">
+        El entrenamiento se ejecuta como trabajo de fondo persistido. La interfaz consulta su progreso y permite solicitar cancelación entre etapas de entrenamiento y evaluación.
+      </p>
+      {(refreshUniverse.error || loadPrices.error || loadFund.error || startForest.error) && (
         <p className="mt-2 text-sm text-[var(--coral)]">
-          {String(refreshUniverse.error ?? loadPrices.error ?? loadFund.error ?? runForest.error)}
+          {String(refreshUniverse.error ?? loadPrices.error ?? loadFund.error ?? startForest.error)}
         </p>
       )}
       {loadPrices.data?.progress && (
