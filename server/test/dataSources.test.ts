@@ -1,7 +1,10 @@
 import "../src/env.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { INDEX_LABELS } from "../src/universe.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fetchConstituents, INDEX_LABELS } from "../src/universe.js";
 import {
   buildProviderMetadata,
   filterPointInTime,
@@ -16,6 +19,7 @@ import {
   parseNportXml,
   secRequestHeaders,
   withFallback,
+  withPersistentConstituentCache,
 } from "../src/dataSources.js";
 
 test("fallback: continúa al siguiente proveedor cuando el primario falla", async () => {
@@ -119,6 +123,94 @@ test("integración real de universos: SEC N-PORT y BlackRock recuperan Russell 3
     );
     assert.equal(result.provider, index === "Emergentes" ? "BlackRock/iShares (EEM holdings workbook)" : "SEC N-PORT");
     console.log(`${result.provider} ${index}: ${result.stocks.length} tickers; corte ${result.cutoffDate}; referencia ${result.filed}`);
+  }
+});
+
+
+test("caché persistente: conserva Russell 3000 si SEC falla con HTTP 403", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "quant-index-cache-"));
+  const stocks = Array.from({ length: 2000 }, (_, i) => ({
+    symbol: "T" + String(i).padStart(4, "0"), name: "Test issuer " + i, sector: "Test",
+  }));
+  try {
+    const first = await withPersistentConstituentCache("Russell 3000", async () => ({
+      stocks, provider: "SEC N-PORT", cutoffDate: "2026-09-30", publicationDate: "2026-11-25",
+    }), 2000, directory, new Date("2026-12-01T00:00:00Z"));
+    assert.equal(first.cacheUsed, false);
+    const second = await withPersistentConstituentCache("Russell 3000", async () => {
+      throw new Error("SEC EDGAR HTTP 403");
+    }, 2000, directory, new Date("2026-12-03T00:00:00Z"));
+    assert.equal(second.cacheUsed, true);
+    assert.equal(second.value.stocks.length, 2000);
+    assert.equal(second.value.provider, "SEC N-PORT");
+    assert.equal(second.cacheAgeDays, 2);
+    assert.match(second.fallbackError ?? "", /HTTP 403/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("EODHD Fundamentals v1.1 acepta el JSON documentado simulado sin clave real", async () => {
+  const previousKey = process.env.EODHD_API_KEY;
+  const previousFetch = globalThis.fetch;
+  process.env.EODHD_API_KEY = "test-token-not-a-real-secret";
+  let requestedUrl = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestedUrl = String(input);
+    return new Response(JSON.stringify({
+      General: { Code: "SAN.MC", Name: "Banco Santander, S.A." },
+      Financials: {
+        Income_Statement: { yearly: {
+          "2023-12-31": { filing_date: "2024-02-22", totalRevenue: "1000", grossProfit: "400", netIncome: "100" },
+          "2024-12-31": { filing_date: "2025-02-20", totalRevenue: "1200", grossProfit: "500", netIncome: "150" },
+        } },
+        Balance_Sheet: { yearly: {
+          "2023-12-31": { totalStockholderEquity: "500", totalLiab: "900" },
+          "2024-12-31": { totalStockholderEquity: "600", totalLiab: "1000" },
+        } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const points = await loadEodhdFundamentals("SAN.MC");
+    assert.equal(points.length, 2);
+    assert.equal(points[1]?.source, "EODHD");
+    assert.equal(points[1]?.filed, "2025-02-20");
+    assert.equal(points[1]?.roe, 0.25);
+    assert.equal(points[1]?.grossMargin, 500 / 1200);
+    assert.match(requestedUrl, /api\/v1\.1\/fundamentals\/SAN\.MC/);
+    assert.match(requestedUrl, /api_token=test-token-not-a-real-secret/);
+    assert.match(requestedUrl, /Financials/);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.EODHD_API_KEY;
+    else process.env.EODHD_API_KEY = previousKey;
+  }
+});
+
+const runDoubleUniverseIntegration = process.env.RUN_UNIVERSE_DOUBLE_INTEGRATION === "1";
+test("integración real: descarga el universo completo dos veces y registra cobertura, caché y tiempos", {
+  skip: !runDoubleUniverseIntegration,
+}, async () => {
+  for (let pass = 1; pass <= 2; pass++) {
+    const started = performance.now();
+    const result = await fetchConstituents();
+    const elapsedMs = Math.round(performance.now() - started);
+    const report = Object.fromEntries(INDEX_LABELS.map((label) => {
+      const item = result.coverage[label];
+      return [label, {
+        count: item?.count ?? 0, provider: item?.provider ?? "Sin datos",
+        cacheUsed: item?.cacheUsed ?? false, cacheAgeDays: item?.cacheAgeDays ?? null,
+        error: item?.fallbackError ?? item?.error ?? null,
+      }];
+    }));
+    console.log("UNIVERSE_DOUBLE_DOWNLOAD", JSON.stringify({ pass, elapsedMs, coverage: report }));
+    assert.equal(Object.keys(result.coverage).length, INDEX_LABELS.length);
+    for (const label of INDEX_LABELS) {
+      const item = result.coverage[label];
+      assert.ok(item, "Falta cobertura para " + label);
+      if (item.cacheUsed) assert.ok(item.count >= minimumConstituentCount(label), label + " no debe quedar vacío usando caché");
+    }
   }
 });
 
