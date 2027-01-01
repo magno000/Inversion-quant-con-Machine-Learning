@@ -309,12 +309,18 @@ test("integración real FMP: estados financieros de un emisor europeo", {
   console.log("FMP_LIVE", JSON.stringify({ ticker, points }));
 });
 
+const runGleifLiveIntegration = process.env.RUN_GLEIF_LIVE_INTEGRATION === "1";
+test("integración real GLEIF: resuelve ASML por razón social exacta", {
+  skip: !runGleifLiveIntegration,
+}, async () => {
+  const resolvedLei = await resolveLeiForTicker("ASML.GLEIF.TEST", "ASML Holding N.V.");
+  assert.equal(resolvedLei, "724500Y6DUVHQD6OXN27", "GLEIF no resolvió el LEI oficial de ASML");
+});
+
 const runEsefLiveIntegration = process.env.RUN_ESEF_LIVE_INTEGRATION === "1";
 test("integración real ESEF: descarga informe ASML desde índice documentado y extrae ratios", {
   skip: !runEsefLiveIntegration,
 }, async () => {
-  const resolvedLei = await resolveLeiForTicker("ASML.GLEIF.TEST", "ASML Holding N.V.");
-  assert.equal(resolvedLei, "724500Y6DUVHQD6OXN27", "GLEIF no resolvió el LEI oficial de ASML");
   const points = await loadEsefFundamentals("ASML.AS");
   assert.ok(points.length > 0, "No se descargaron periodos ESEF reales de ASML");
   assert.ok(points.some((point) => point.roe != null), "No se extrajo ROE de un informe real");
