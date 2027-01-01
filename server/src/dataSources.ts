@@ -888,9 +888,16 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
 export async function loadFmpFundamentals(ticker: string): Promise<FundamentalRecord[]> {
   const key = process.env.FMP_API_KEY?.trim();
   if (!key) throw new Error("FMP_API_KEY no configurada");
+  let providerTicker = ticker;
+  try {
+    const symbolMap = JSON.parse(process.env.FMP_SYMBOL_MAP ?? "{}") as Record<string, string>;
+    providerTicker = symbolMap[ticker.toUpperCase()] ?? ticker;
+  } catch {
+    throw new Error("FMP_SYMBOL_MAP debe ser un objeto JSON ticker → símbolo FMP");
+  }
   const makeUrl = (endpoint: string) => {
     const url = new URL("https://financialmodelingprep.com/stable/" + endpoint);
-    url.searchParams.set("symbol", ticker);
+    url.searchParams.set("symbol", providerTicker);
     url.searchParams.set("period", "annual");
     url.searchParams.set("limit", "10");
     url.searchParams.set("apikey", key);
