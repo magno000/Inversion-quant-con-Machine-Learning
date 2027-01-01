@@ -913,7 +913,7 @@ export async function loadEsefFundamentals(ticker: string, companyName?: string)
     const rowLei = String(attrs.lei ?? entity.lei ?? entity.identifier ?? "").split(":").at(-1)?.toUpperCase();
     if (rowLei && rowLei !== lei) return false;
     const filingType = String(attrs.filing_system ?? attrs.regime ?? attrs.filing_type ?? attrs.fxo_id ?? row.id ?? "");
-    return /ESEF/i.test(filingType);
+    return /(^|[-_])ESEF($|[-_])/i.test(filingType);
   }).sort((a, b) => String(b.attributes?.period_end ?? "").localeCompare(String(a.attributes?.period_end ?? "")));
   if (!rows.length) throw new Error("filings.xbrl.org no tiene informes ESEF indexados para el LEI " + lei);
   const seenPeriods = new Set<string>();
