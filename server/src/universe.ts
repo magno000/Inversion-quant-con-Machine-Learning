@@ -7,7 +7,7 @@
 import { eq } from "drizzle-orm";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
-import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, parseIsharesCutoffDate, secRequestHeaders, withFallback, type FundamentalRecord } from "./dataSources.js";
+import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, parseIsharesCutoffDate, secRequestHeaders, withFallback, withPersistentConstituentCache, type FundamentalRecord } from "./dataSources.js";
 
 export type Constituent = {
   symbol: string; name: string; sector: string; index: string;
@@ -185,16 +185,45 @@ export async function fetchConstituents() {
       return { stocks: result.value.stocks, cutoffDate: result.value.cutoffDate, publicationDate: result.value.publicationDate, provider: result.value.actualProvider ?? result.provider };
     }],
   ];
-  const coverage: Record<string, { count: number; error: string | null; source: string; provider: string; cutoffDate: string | null; publicationDate: string | null; delayDays: number | null; delayBasis: "publication" | "cutoff" | "unknown" }> = {};
+  const coverage: Record<string, {
+    count: number; error: string | null; source: string; provider: string;
+    cutoffDate: string | null; publicationDate: string | null; delayDays: number | null;
+    delayBasis: "publication" | "cutoff" | "unknown"; cacheUsed: boolean;
+    cacheAgeDays: number | null; cacheSavedAt: string | null; fallbackError: string | null;
+  }> = {};
   const merged = new Map<string, { symbol: string; name: string; sector: string; indices: Set<string> }>();
   for (const [label, fn] of jobs) {
     try {
-      const result = await fn();
-      if (result.stocks.length < minimumConstituentCount(label)) throw new Error("solo " + result.stocks.length + " constituyentes parseados; mínimo exigido: " + minimumConstituentCount(label));
+      const minimum = minimumConstituentCount(label);
+      const loadWithLocalFallback = async (): Promise<IndexResult> => {
+        try {
+          const result = await fn();
+          if (result.stocks.length < minimum) {
+            throw new Error("solo " + result.stocks.length + " constituyentes parseados; mínimo exigido: " + minimum);
+          }
+          return result;
+        } catch (primaryError) {
+          try {
+            const local = await loadLocalConstituents(label);
+            const stocks = local.stocks.map((stock) => ({ ...stock, index: label }));
+            if (stocks.length >= minimum) {
+              return { stocks, provider: "Archivo local", cutoffDate: local.cutoffDate, publicationDate: null };
+            }
+          } catch { /* no hay archivo local válido para este índice */ }
+          throw primaryError;
+        }
+      };
+      const cachedResult = await withPersistentConstituentCache<IndexResult>(label, loadWithLocalFallback, minimum);
+      const result = cachedResult.value;
       const metadata = buildProviderMetadata(result.provider, result.cutoffDate, result.publicationDate);
-      coverage[label] = { count: result.stocks.length, error: null, source: result.provider,
-        provider: result.provider, cutoffDate: result.cutoffDate, publicationDate: result.publicationDate,
-        delayDays: metadata.delayDays, delayBasis: metadata.delayBasis };
+      coverage[label] = {
+        count: result.stocks.length, error: cachedResult.fallbackError,
+        source: result.provider, provider: result.provider,
+        cutoffDate: result.cutoffDate, publicationDate: result.publicationDate,
+        delayDays: metadata.delayDays, delayBasis: metadata.delayBasis,
+        cacheUsed: cachedResult.cacheUsed, cacheAgeDays: cachedResult.cacheAgeDays,
+        cacheSavedAt: cachedResult.cacheSavedAt, fallbackError: cachedResult.fallbackError,
+      };
       for (const item of result.stocks) {
         if (!item.symbol) continue;
         const cur = merged.get(item.symbol) ?? { symbol: item.symbol, name: item.name, sector: item.sector, indices: new Set<string>() };
@@ -204,8 +233,12 @@ export async function fetchConstituents() {
         merged.set(item.symbol, cur);
       }
     } catch (error) {
-      coverage[label] = { count: 0, error: error instanceof Error ? error.message : String(error),
-        source: "Sin datos", provider: "Sin datos", cutoffDate: null, publicationDate: null, delayDays: null, delayBasis: "unknown" };
+      const message = error instanceof Error ? error.message : String(error);
+      coverage[label] = {
+        count: 0, error: message, source: "Sin datos", provider: "Sin datos",
+        cutoffDate: null, publicationDate: null, delayDays: null, delayBasis: "unknown",
+        cacheUsed: false, cacheAgeDays: null, cacheSavedAt: null, fallbackError: message,
+      };
     }
     await new Promise((r) => setTimeout(r, 600));
   }
