@@ -339,10 +339,10 @@ MIT. Consulta [`LICENSE`](LICENSE).
 La cadena de proveedores se ejecuta por índice:
 
 - **Russell 3000:** iShares (primario) → SEC EDGAR Form N-PORT → archivo local.
-- **Emergentes:** workbook de holdings BlackRock/iShares del ETF EEM (primario) → SEC EDGAR Form N-PORT (iShares, Inc.) → CSV iShares → archivo local.
+- **Emergentes:** workbook de holdings BlackRock/iShares del ETF EEM (primario) → SEC EDGAR Form N-PORT (iShares, Inc.) → CSV iShares → archivo local. **Desviación consciente frente a `prompt.md`:** el workbook EEM es un documento descargable desde BlackRock, pero el endpoint que actualmente lo entrega no está documentado como API pública. Se mantiene por cobertura operativa, sin afirmar conformidad literal con el requisito de usar solo APIs/registros públicos documentados. Alternativa reproducible: `data/index-constituents/emerging-markets.csv` o `.xlsx`.
 - Los demás índices mantienen su fuente actual. No se inventan constituyentes cuando una fuente falla. Al refrescar el universo, se elimina la pertenencia histórica a Russell 2000 y se retiran los registros que solo pertenecían a ese índice.
 
-**Limitación operativa SEC (HTTP 403):** EDGAR puede responder 403 aunque el código y el User-Agent sean correctos, por controles anti-automatización, exceso de peticiones o bloqueos temporales de IP. En ese caso Russell 3000 no debe mostrarse como un índice descargado con cero constituyentes ni como una descarga correcta: la fuente SEC se considera fallida, se registra el error HTTP 403 y se intenta el fallback local. Comprueba que `SEC_USER_AGENT` identifica una aplicación y un contacto válidos, evita ejecuciones concurrentes y respeta el máximo publicado por la SEC. Un 403 no se corrige aumentando la concurrencia. Consulta la [FAQ oficial de SEC](https://www.sec.gov/about/webmaster-frequently-asked-questions) y su [aviso de control de tasa](https://www.sec.gov/filergroup/announcements-old/new-rate-control-limits).
+**Limitación operativa SEC (HTTP 403):** EDGAR puede responder 403 aunque el código y el User-Agent sean correctos, por controles anti-automatización, exceso de peticiones o bloqueos temporales de IP. El error se registra como fallo del proveedor, nunca como descarga correcta con cero componentes. Cada uno de los siete índices mantiene una caché persistente en `data/cache/index-<indice>.json`: solo se guarda una composición que supera el mínimo de cobertura. Si una descarga posterior falla (incluido SEC 403), se usa la última caché válida y la interfaz muestra proveedor original, fecha de corte/publicación, antigüedad y error que activó el fallback. La caché se escribe de forma atómica y sobrevive a reinicios si `data/` está en almacenamiento persistente. Si no existe caché válida, se intenta el CSV/XLSX local configurado; si tampoco existe o no supera el mínimo, el índice queda expresamente como **Sin datos**, no como universo válido vacío. Para Russell 3000, coloca `russell-3000.csv` o `russell-3000.xlsx` en `data/index-constituents/` si SEC e iShares no están disponibles. Comprueba que `SEC_USER_AGENT` identifica una aplicación y un contacto válidos, evita ejecuciones concurrentes y respeta el máximo publicado por la SEC. Un 403 no se corrige aumentando la concurrencia. Consulta la [FAQ oficial de SEC](https://www.sec.gov/about/webmaster-frequently-asked-questions) y su [aviso de control de tasa](https://www.sec.gov/filergroup/announcements-old/new-rate-control-limits).
 
 Para el fallback SEC, configura un User-Agent identificable, por ejemplo:
 
@@ -354,15 +354,45 @@ El fallback SEC consulta los filings públicos NPORT-P de iShares Trust (CIK 000
 
 Para el fallback manual, crea `data/index-constituents/` y coloca uno de estos ficheros:
 
+- `sp-500.csv` o `sp-500.xlsx`
 - `russell-3000.csv` o `russell-3000.xlsx`
+- `nasdaq-100.csv` o `nasdaq-100.xlsx`
+- `eurostoxx-50.csv` o `eurostoxx-50.xlsx`
+- `stoxx-europe-600.csv` o `stoxx-europe-600.xlsx`
+- `ibex-35.csv` o `ibex-35.xlsx`
 - `emerging-markets.csv` o `emerging-markets.xlsx`
 
 La primera hoja/tabla debe incluir una columna `Ticker` o `Symbol`; `Name` y `Sector` son opcionales. Una columna `As_of`, `As of`, `Cutoff_date` o `Date` permite declarar la fecha de corte. El fichero no se sube al repositorio.
 
 ### Fundamentales point-in-time fuera de EE. UU.
 
-El adaptador ESEF/XBRL usa informes descargados desde los OAM nacionales oficiales y un mapa local `data/esef/lei-map.json`, con formato JSON ticker→LEI. Para cada LEI admite `data/esef/LEI/` con varios informes `.xhtml`/`.xml` y metadatos por informe (`nombre.xhtml.meta.json` o `nombre.meta.json`), o un único `LEI.xhtml`/`LEI.xml` con `LEI.meta.json`. El metadato declara `{"publishedAt":"YYYY-MM-DD"}`. Esa fecha es la disponibilidad point-in-time. La descarga de informes y la verificación de la fecha de publicación son responsabilidad del operador; el adaptador no realiza scraping de portales OAM ni asume que exista una API europea única.
+El adaptador ESEF/XBRL usa informes descargados manualmente desde los **Officially Appointed Mechanisms (OAM)** nacionales y el mapa versionado `data/esef/lei-map.json`. ESEF es XHTML; los estados consolidados IFRS incorporan etiquetas Inline XBRL. La lista oficial de OAM nacionales está en [ESMA · Databases and Registers](https://www.esma.europa.eu/publications-and-data/databases-and-registers), apartado *Corporate reporting / Transparency Directive*. No existe un único endpoint público uniforme de descarga para todos los países.
 
-Si `EODHD_API_KEY` está configurada y ESEF no aporta datos utilizables, se consulta el endpoint Fundamentals v1.1 de EODHD. La clave permanece en el servidor. Para cualquier fuente sin fecha exacta de publicación se aplica un retardo conservador de 120 días desde el cierre del periodo por defecto; se puede ajustar con `FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS` en el entorno del servidor. Los registros marcan si la fecha es estimada. El motor de Random Forest filtra los fundamentales por la fecha de disponibilidad, no por el cierre contable.
+El mapa de ejemplo contiene tres emisores del EURO STOXX 50 cuyos LEI enlazan al registro oficial de GLEIF:
+- `ASML.AS` → `724500Y6DUVHQD6OXN27` ([registro GLEIF](https://search.gleif.org/#/record/724500Y6DUVHQD6OXN27)).
+- `SAP.DE` → `529900D6BF99LW9R2E68` ([registro GLEIF](https://search.gleif.org/#/record/529900D6BF99LW9R2E68)).
+- `SIE.DE` → `W38RGI023J3WT1HWRP32` ([registro GLEIF](https://search.gleif.org/#/record/W38RGI023J3WT1HWRP32)).
 
-Los ficheros locales `data/esef/`, `data/cache/` y `data/index-constituents/` deben mantenerse fuera del control de versiones; no contienen claves en el código ni en el repositorio.
+Los nombres de las entidades y su pertenencia al índice se contrastan con [STOXX · componentes EURO STOXX 50](https://stoxx.com/index/sx5e/?components=true). Son ejemplos mínimos, no un mapa completo. Antes de añadir otro LEI, búscalo por denominación legal o ISIN en [GLEIF](https://www.gleif.org/en/lei-data/gleif-api/) y conserva el enlace de su registro; no deduzcas el LEI a partir del ticker.
+
+**Procedimiento manual de descarga ESEF desde un OAM**
+1. Identifica el país del emisor y su autoridad competente. Abre el directorio OAM de ESMA enlazado arriba y entra en el mecanismo nacional correspondiente (por ejemplo, CNMV para España, AMF para Francia, BaFin para Alemania o AFM para Países Bajos).
+2. Busca la denominación legal del emisor, no solo el ticker. Filtra por *Annual Financial Report* / *Annual report* y por ejercicio. Comprueba que el documento corresponde al emisor/LEI correcto.
+3. Descarga el informe anual en formato ESEF. Cuando el OAM ofrece un paquete ZIP, conserva el paquete original y extrae el XHTML principal junto con los ficheros de taxonomía y extensiones asociados. No conviertas el XHTML a PDF ni elimines las etiquetas `ix:`.
+4. Copia el XHTML/XML principal a `data/esef/<LEI>/<nombre-informe>.xhtml`. Para cada informe crea un fichero contiguo `<nombre-informe>.xhtml.meta.json` con la fecha de publicación efectiva indicada por el OAM, por ejemplo `{"publishedAt":"2025-02-20"}`. No uses la fecha de cierre contable como fecha de publicación.
+5. Comprueba que el LEI existe en `data/esef/lei-map.json` y que el ticker coincide con el símbolo normalizado del universo. Ejecuta `npm test` y después carga el lote de fundamentales desde la interfaz.
+6. Si el OAM no permite descargar un ESEF legible o no informa una fecha de publicación verificable, no inventes la fecha: deja el informe fuera o usa el retardo conservador configurado. El adaptador no hace scraping ni automatiza portales OAM.
+
+Estructura mínima:
+```text
+data/esef/
+├── lei-map.json                 # se versiona: mapa ticker → LEI
+└── <LEI>/
+    ├── annual-report.xhtml      # no se versiona: informe oficial descargado
+    └── annual-report.xhtml.meta.json  # no se versiona: {"publishedAt":"YYYY-MM-DD"}
+```
+El mapa y esta guía se versionan; los informes, metadatos descargados y otros ficheros privados permanecen locales.
+
+Si `EODHD_API_KEY` está configurada y ESEF no aporta datos utilizables, se consulta el endpoint Fundamentals v1.1 de EODHD. La clave permanece en el servidor y `.env.example` solo contiene `EODHD_API_KEY=` vacío. La suite incluye una prueba con una respuesta JSON simulada del esquema documentado, por lo que valida parser y ratios sin consumir cuota ni requerir secretos. Para comprobar el acceso real, copia `.env.example` a `.env`, define localmente `EODHD_API_KEY` y opcionalmente `EODHD_TEST_TICKER=SAN.MC`; después ejecuta `npx tsx --test server/test/dataSources.test.ts`. El test de integración real se activa únicamente si la clave existe en el entorno. Un HTTP 401/403 se informa como fallo externo de autenticación/permisos; no copies la clave al repositorio, logs ni issues. Para cualquier fuente sin fecha exacta de publicación se aplica un retardo conservador de 120 días desde el cierre del periodo por defecto; se puede ajustar con `FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS` en el entorno del servidor. Los registros marcan si la fecha es estimada. El motor de Random Forest filtra los fundamentales por la fecha de disponibilidad, no por el cierre contable.
+
+Los informes ESEF, metadatos de publicación, cachés y ficheros locales de constituyentes no se versionan. La única excepción bajo `data/esef/` es el mapa público `lei-map.json` y su guía. La caché se conserva entre reinicios si el directorio `data/` reside en un volumen persistente.
