@@ -229,13 +229,20 @@ export function Gradient() {
                   <p className="text-xs text-[var(--dim)]">
                     Fecha de corte: {coverage?.cutoffDate ?? "no informada"} · publicación: {coverage?.publicationDate ?? "no informada"} · retardo: {coverage?.delayDays == null ? "no calculable" : coverage.delayDays + " días (" + (coverage.delayBasis === "publication" ? "desde publicación" : coverage.delayBasis === "cutoff" ? "desde corte" : "origen desconocido") + ")"}
                   </p>
-                  {coverage?.error ? <p className="text-xs text-[var(--coral)]">{coverage.error}</p> : null}
+                  {coverage?.cacheUsed ? (
+                    <p className="text-xs text-[var(--amber)]">
+                      Caché local activa · guardada {coverage.cacheSavedAt ?? "sin fecha"} · antigüedad {coverage.cacheAgeDays == null ? "no calculable" : coverage.cacheAgeDays + " días"}.
+                    </p>
+                  ) : null}
+                  {coverage?.fallbackError ? (
+                    <p className="text-xs text-[var(--coral)]">Fallo del proveedor que activó la caché: {coverage.fallbackError}</p>
+                  ) : coverage?.error ? <p className="text-xs text-[var(--coral)]">{coverage.error}</p> : null}
                 </div>
               );
             })}
           </div>
           <p className="mt-3 text-xs text-[var(--dim)]">
-            Las posiciones de Emergentes proceden del workbook de holdings de BlackRock/iShares (EEM) y se muestran con fecha de corte; esa fecha no se presenta como fecha de publicación. Si se utiliza SEC N-PORT como fuente, la fecha de presentación se conserva separada de la fecha de corte. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
+            Desviación consciente frente a prompt.md: Emergentes usa como fuente primaria el workbook de holdings EEM de BlackRock/iShares. Es un documento descargable del proveedor, pero el endpoint que actualmente lo entrega no está documentado como API pública; no se presenta como tal ni como fuente plenamente conforme al requisito literal. Alternativa: archivo local CSV/XLSX en data/index-constituents/emerging-markets. La fecha del workbook es fecha de corte, no de publicación. La caché persistente se usa solo ante fallo o cobertura insuficiente y se identifica arriba con antigüedad y error. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
           </p>
           <div className="mt-2 border-t border-[var(--border)] pt-2 text-xs">
             <p>Empresas con fundamentales: <b>{u.fundamentalsBySymbol?.length ?? u.withFundamentals}</b> · con fecha de publicación estimada: <b>{estimatedFundamentals.length}</b>.</p>
