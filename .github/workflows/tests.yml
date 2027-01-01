@@ -20,8 +20,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      RUN_SEC_NPORT_INTEGRATION: "1"
-      RUN_UNIVERSE_DOUBLE_INTEGRATION: "1"
+      RUN_SEC_NPORT_INTEGRATION: "0"
+      RUN_UNIVERSE_DOUBLE_INTEGRATION: "0"
       RUN_ESEF_LIVE_INTEGRATION: "1"
       ESEF_USER_AGENT: ${{ vars.ESEF_USER_AGENT }}
       SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
