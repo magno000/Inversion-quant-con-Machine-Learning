@@ -385,7 +385,7 @@ El mapa de ejemplo contiene tres emisores del EURO STOXX 50 cuyos LEI enlazan al
 - `SAP.DE` → `529900D6BF99LW9R2E68` ([registro GLEIF](https://search.gleif.org/#/record/529900D6BF99LW9R2E68)).
 - `SIE.DE` → `W38RGI023J3WT1HWRP32` ([registro GLEIF](https://search.gleif.org/#/record/W38RGI023J3WT1HWRP32)).
 
-Los nombres de las entidades y su pertenencia al índice se contrastan con [STOXX · componentes EURO STOXX 50](https://stoxx.com/index/sx5e/?components=true). Son ejemplos mínimos, no un mapa completo. Antes de añadir otro LEI, búscalo por denominación legal o ISIN en [GLEIF](https://www.gleif.org/en/lei-data/gleif-api/) y conserva el enlace de su registro; no deduzcas el LEI a partir del ticker.
+Los nombres de las entidades y su pertenencia al índice se contrastan con [STOXX · componentes EURO STOXX 50](https://stoxx.com/index/sx5e/?components=true). El mapa versionado contiene ejemplos verificados, pero no pretende ser una lista completa. Para los demás tickers, la aplicación toma la razón social del universo y consulta la [API oficial GLEIF](https://www.gleif.org/en/lei-data/gleif-api/), buscando por nombre legal y aceptando únicamente una coincidencia exacta, única, con entidad ACTIVE y registro ISSUED. La resolución se guarda en `data/cache/lei-map-cache.json`. Si no hay coincidencia exacta, no se inventa el LEI: ESEF se marca sin cobertura para ese emisor y se continúa con FMP si está configurado.
 
 **Procedimiento manual de descarga ESEF desde un OAM**
 1. Identifica el país del emisor y su autoridad competente. Abre el directorio OAM de ESMA enlazado arriba y entra en el mecanismo nacional correspondiente (por ejemplo, CNMV para España, AMF para Francia, BaFin para Alemania o AFM para Países Bajos).
