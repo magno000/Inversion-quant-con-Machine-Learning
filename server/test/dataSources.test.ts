@@ -12,6 +12,8 @@ import {
   minimumConstituentCount,
   loadSecNportConstituents,
   loadEodhdFundamentals,
+  loadSecForeignFundamentals,
+  parseInlineXbrlFundamentals,
   loadEsefFundamentals,
   loadEsefReportPackage,
   loadFmpFundamentals,
@@ -331,6 +333,11 @@ test("integración real GLEIF: resuelve ASML por razón social exacta", {
   assert.equal(resolvedLei, "724500Y6DUVHQD6OXN27", "GLEIF no resolvió el LEI oficial de ASML");
 });
 
+const runSecForeignLiveIntegration=process.env.RUN_SEC_FOREIGN_LIVE_INTEGRATION==="1";
+test("integración real SEC Inline XBRL: SAP Alemania y CRH Irlanda",{skip:!runSecForeignLiveIntegration},async()=>{
+ for(const ticker of ["SAP.DE","CRH.L"]){const points=await loadSecForeignFundamentals(ticker);assert.ok(points.length>0,ticker+" sin periodos extraídos");assert.ok(points.some(p=>p.roe!=null||p.grossMargin!=null||p.leverage!=null),ticker+" sin ratios");assert.ok(points.every(p=>p.source?.startsWith("SEC Inline XBRL")));console.log("SEC_FOREIGN_XBRL_LIVE",JSON.stringify({ticker,points}));}
+});
+
 const runEsefLiveIntegration = process.env.RUN_ESEF_LIVE_INTEGRATION === "1";
 test("integración real ESEF: descarga informe ASML desde índice documentado y extrae ratios", {
   skip: !runEsefLiveIntegration,
@@ -438,6 +445,13 @@ test("clasificación geográfica usa pertenencia al índice, no un punto en el t
   assert.equal(isUsIndexMembership("not-json"), false);
 });
 
+test("parser iXBRL diferencia duración anual de instantáneos y excluye trimestres y segmentos",()=>{const xml=`<xbrli:xbrl>
+<xbrli:context id="annual"><xbrli:entity><xbrli:identifier>1000184</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="quarter"><xbrli:entity><xbrli:identifier>1000184</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2024-10-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<xbrli:context id="instant"><xbrli:entity><xbrli:identifier>1000184</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period></xbrli:context>
+<xbrli:context id="segment"><xbrli:entity><xbrli:identifier>1000184</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension="ifrs-full:OperatingSegmentsAxis">ifrs-full:EuropeMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity><xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+<ix:nonFraction name="ifrs-full:Revenue" contextRef="annual">1000</ix:nonFraction><ix:nonFraction name="ifrs-full:Revenue" contextRef="quarter">999</ix:nonFraction><ix:nonFraction name="ifrs-full:ProfitLoss" contextRef="annual">100</ix:nonFraction><ix:nonFraction name="ifrs-full:Equity" contextRef="instant">500</ix:nonFraction><ix:nonFraction name="ifrs-full:Liabilities" contextRef="instant">900</ix:nonFraction><ix:nonFraction name="ifrs-full:Revenue" contextRef="segment">9999</ix:nonFraction></xbrli:xbrl>`;const p=parseInlineXbrlFundamentals(xml,"2025-02-01","test","1000184");assert.equal(p.length,1);assert.equal(p[0]?.roe,0.2);assert.equal(p[0]?.leverage,1.8);assert.equal(p[0]?.revGrowth,null);});
+
 test("parser ESEF acepta namespaces XBRL y descarta hechos dimensionales", () => {
   const xhtml = `<xbrli:xbrl>
     <xbrli:context id="consolidated">
@@ -519,13 +533,20 @@ test("parser N-PORT normaliza clases estadounidenses para Yahoo Finance", () => 
 const runEodhdIntegration = process.env.RUN_EODHD_LIVE_INTEGRATION === "1" && Boolean(process.env.EODHD_API_KEY?.trim());
 test("integración real EODHD Fundamentals v1.1: ticker europeo", {
   skip: !runEodhdIntegration,
-}, async () => {
+}, async (t) => {
   const ticker = process.env.EODHD_TEST_TICKER?.trim() || "SAN.MC";
-  const points = await loadEodhdFundamentals(ticker);
-  assert.ok(points.length > 0, `EODHD no devolvió estados financieros anuales para ${ticker}`);
-  assert.ok(
-    points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null),
-    `EODHD devolvió filas sin ratios utilizables para ${ticker}`,
-  );
-  assert.ok(points.every((point) => point.source === "EODHD"));
+  try {
+    const points = await loadEodhdFundamentals(ticker);
+    assert.ok(points.length > 0, `EODHD no devolvió estados financieros anuales para ${ticker}`);
+    assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null),
+      `EODHD devolvió filas sin ratios utilizables para ${ticker}`);
+    assert.ok(points.every((point) => point.source === "EODHD"));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/EODHD Fundamentals HTTP 403/.test(message)) {
+      t.skip("La clave no tiene acceso al Fundamentals Data Feed (HTTP 403); no se considera fallback operativo");
+      return;
+    }
+    throw error;
+  }
 });

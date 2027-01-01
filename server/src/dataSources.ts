@@ -660,45 +660,54 @@ function firstFact(facts: Map<string, { end: string; value: number }[]>, names: 
   return null;
 }
 
-/** Calcula ratios desde hechos iXBRL extraídos de un informe XHTML ESEF. */
-export function parseInlineXbrlFundamentals(
-  xml: string, publishedAt: string | null, source = "ESEF report package",
-): FundamentalRecord[] {
-  const facts = parseInlineXbrl(xml);
-  const names = {
-    revenue: ["Revenue", "RevenueFromContractsWithCustomers", "RevenueFromContractWithCustomerExcludingAssessedTax", "Turnover"],
-    netIncome: ["ProfitLoss", "ProfitLossFromContinuingOperations", "ProfitLossAttributableToOwnersOfParent", "ProfitLossAttributableToOwnersOfParentAndOtherEquityHoldersOfParent"],
-    equity: ["Equity", "EquityAttributableToOwnersOfParent", "EquityIncludingPortionAttributableToNoncontrollingInterests"],
-    grossProfit: ["GrossProfit", "GrossProfitLoss"],
-    liabilities: ["Liabilities", "LiabilitiesCurrent", "LiabilitiesNoncurrent"],
-  };
-  const ends = [...new Set([...facts.values()].flat().map((item) => item.end))].sort();
-  const points: FundamentalRecord[] = [];
-  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 180) || 180);
-  for (const periodEnd of ends) {
-    const revenue = firstFact(facts, names.revenue, periodEnd);
-    const netIncome = firstFact(facts, names.netIncome, periodEnd);
-    const equity = firstFact(facts, names.equity, periodEnd);
-    const gross = firstFact(facts, names.grossProfit, periodEnd);
-    const directLiabilities = firstFact(facts, ["Liabilities"], periodEnd);
-    const currentLiabilities = firstFact(facts, ["LiabilitiesCurrent"], periodEnd);
-    const nonCurrentLiabilities = firstFact(facts, ["LiabilitiesNoncurrent"], periodEnd);
-    const liabilities = directLiabilities ?? (currentLiabilities != null && nonCurrentLiabilities != null
-      ? currentLiabilities + nonCurrentLiabilities : null);
-    if (revenue == null && netIncome == null) continue;
-    const filed = publishedAt ?? new Date(Date.parse(periodEnd + "T00:00:00Z") + lag * 86400000).toISOString().slice(0, 10);
-    const previousRevenue = ends.filter((value) => value < periodEnd)
-      .map((value) => firstFact(facts, names.revenue, value))
-      .filter((value): value is number => value != null).at(-1);
-    points.push({
-      filed, periodEnd, source, publicationEstimated: publishedAt == null,
-      roe: netIncome != null && equity != null && equity !== 0 ? netIncome / Math.abs(equity) : null,
-      grossMargin: gross != null && revenue != null && revenue !== 0 ? gross / revenue : null,
-      leverage: liabilities != null && equity != null && equity !== 0 ? liabilities / Math.abs(equity) : null,
-      revGrowth: revenue != null && previousRevenue != null && previousRevenue !== 0 ? revenue / previousRevenue - 1 : null,
-    });
+type DetailedInlineFact = { end: string; value: number; durationDays: number | null; instant: boolean };
+function parseInlineXbrlDetailed(xml: string, expectedEntity?: string): Map<string, DetailedInlineFact[]> {
+  const contexts = new Map<string, { end: string; durationDays: number | null; instant: boolean }>();
+  const norm = (v: string) => /^\d+$/.test(v) ? v.replace(/^0+(?=\d)/, "") : v.toUpperCase();
+  for (const m of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?context\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?context>/gi)) {
+    const body=m[2]??"";
+    if (/<(?:[A-Za-z0-9_-]+:)?(?:explicitMember|typedMember)\b/i.test(body)) continue;
+    const entity=body.match(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/i)?.[1]?.trim()??"";
+    if(expectedEntity&&norm(entity)!==norm(expectedEntity)) continue;
+    const instant=body.match(/<(?:[A-Za-z0-9_-]+:)?instant>(\d{4}-\d{2}-\d{2})<\/(?:[A-Za-z0-9_-]+:)?instant>/i)?.[1];
+    const start=body.match(/<(?:[A-Za-z0-9_-]+:)?startDate>(\d{4}-\d{2}-\d{2})<\/(?:[A-Za-z0-9_-]+:)?startDate>/i)?.[1];
+    const end=instant??body.match(/<(?:[A-Za-z0-9_-]+:)?endDate>(\d{4}-\d{2}-\d{2})<\/(?:[A-Za-z0-9_-]+:)?endDate>/i)?.[1];
+    if(!end) continue;
+    const durationDays=start?Math.round((Date.parse(end+"T00:00:00Z")-Date.parse(start+"T00:00:00Z"))/86400000):null;
+    contexts.set(m[1]??"",{end,durationDays,instant:Boolean(instant)});
   }
-  return points.sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
+  const facts=new Map<string,DetailedInlineFact[]>();
+  for(const m of xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?nonfraction\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z0-9_-]+:)?nonfraction>/gi)){
+    const attrs=m[1]??"",ctx=contexts.get(attrs.match(/\bcontextRef="([^"]+)"/)?.[1]??"");
+    if(!ctx) continue;
+    const name=attrs.match(/\bname="([^"]+)"/)?.[1]?.split(":").pop()??"";
+    const raw=decodeXml((m[2]??"").replace(/<[^>]+>/g,"").trim()).replace(/[\s,\u00a0]/g,"").replace(/[−–]/g,"-");
+    const numeric=Number(raw); if(!name||!Number.isFinite(numeric)) continue;
+    const scale=Number(attrs.match(/\bscale="(-?\d+)"/)?.[1]??0), sign=attrs.match(/\bsign="(-)"/)?.[1]?-1:1;
+    const list=facts.get(name)??[]; list.push({...ctx,value:sign*numeric*Math.pow(10,scale)}); facts.set(name,list);
+  }
+  return facts;
+}
+function firstDetailedFact(facts:Map<string,DetailedInlineFact[]>,names:string[],end:string,kind:"duration"|"instant"):number|null{
+  for(const name of names){const xs=(facts.get(name)??[]).filter(x=>x.end===end&&(kind==="instant"?x.instant:x.durationDays!=null&&x.durationDays>=300&&x.durationDays<=400));if(xs.length)return xs.sort((a,b)=>(b.durationDays??0)-(a.durationDays??0))[0]?.value??null;}
+  return null;
+}
+export function parseInlineXbrlFundamentals(xml:string,publishedAt:string|null,source="ESEF report package",expectedEntity?:string):FundamentalRecord[]{
+  const facts=parseInlineXbrlDetailed(xml,expectedEntity);
+  const names={revenue:["Revenue","RevenueFromContractsWithCustomers","RevenueFromContractWithCustomerExcludingAssessedTax","Turnover"],netIncome:["ProfitLoss","ProfitLossFromContinuingOperations","ProfitLossAttributableToOwnersOfParent"],equity:["Equity","EquityAttributableToOwnersOfParent","EquityIncludingPortionAttributableToNoncontrollingInterests"],grossProfit:["GrossProfit","GrossProfitLoss"]};
+  const ends=[...new Set([...facts.values()].flat().filter(x=>x.durationDays!=null&&x.durationDays>=300&&x.durationDays<=400).map(x=>x.end))].sort();
+  const out:FundamentalRecord[]=[]; const lag=Math.max(1,Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS??180)||180);
+  for(const end of ends){
+    const revenue=firstDetailedFact(facts,names.revenue,end,"duration"), net=firstDetailedFact(facts,names.netIncome,end,"duration"), equity=firstDetailedFact(facts,names.equity,end,"instant"), gross=firstDetailedFact(facts,names.grossProfit,end,"duration");
+    const liab=firstDetailedFact(facts,["Liabilities"],end,"instant"), curr=firstDetailedFact(facts,["LiabilitiesCurrent"],end,"instant"), noncurr=firstDetailedFact(facts,["LiabilitiesNoncurrent"],end,"instant");
+    const liabilities=liab??(curr!=null&&noncurr!=null?curr+noncurr:null);
+    if(revenue==null&&net==null) continue;
+    const filed=publishedAt??new Date(Date.parse(end+"T00:00:00Z")+lag*86400000).toISOString().slice(0,10);
+    const prev=ends.filter(x=>x<end).map(x=>firstDetailedFact(facts,names.revenue,x,"duration")).filter((x):x is number=>x!=null).at(-1);
+    out.push({filed,periodEnd:end,source,publicationEstimated:publishedAt==null,roe:net!=null&&equity!=null&&equity!==0?net/Math.abs(equity):null,grossMargin:gross!=null&&revenue!=null&&revenue!==0?gross/revenue:null,leverage:liabilities!=null&&equity!=null&&equity!==0?liabilities/Math.abs(equity):null,revGrowth:revenue!=null&&prev!=null&&prev!==0?revenue/prev-1:null});
+  }
+  if(expectedEntity&&facts.size===0) throw new Error("iXBRL: no hay hechos consolidados para entidad "+expectedEntity);
+  return out.sort((x,y)=>x.periodEnd!.localeCompare(y.periodEnd!));
 }
 
 /**
@@ -731,9 +740,9 @@ export async function loadEsefReportPackage(
     // La identidad del emisor debe estar presente en el informe y coincidir con el LEI solicitado.
     const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
       .map((match) => (match[1] ?? "").trim().toUpperCase());
-    if (identifiers.length && !identifiers.includes(lei.toUpperCase()))
+    if (!identifiers.includes(lei.toUpperCase()))
       throw new Error("ESEF package " + name + ": LEI del informe no coincide con " + lei);
-    points.push(...parseInlineXbrlFundamentals(xml, publishedAt, "ESEF report package (" + url.hostname + ")"));
+    points.push(...parseInlineXbrlFundamentals(xml, publishedAt, "ESEF report package (" + url.hostname + ")", lei));
   }
   const unique = [...new Map(points.map((point) => [point.periodEnd + ":" + point.filed, point])).values()]
     .sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
@@ -1028,6 +1037,25 @@ export async function loadEsefFundamentals(ticker: string, companyName?: string)
   return points.sort((a, b) => a.filed.localeCompare(b.filed));
 }
 
+type SecForeignIssuer = { cik:string; legalName:string };
+export async function loadSecForeignFundamentals(ticker:string):Promise<FundamentalRecord[]>{
+ const map=JSON.parse(await readFile(resolve(process.cwd(),"data","esef","sec-cik-map.json"),"utf8")) as Record<string,SecForeignIssuer>;
+ const issuer=map[ticker.toUpperCase()]; if(!issuer||!/^\d{10}$/.test(issuer.cik)) throw new Error("No hay CIK SEC configurado para "+ticker);
+ const headers=secRequestHeaders(true);
+ const sr=await fetch("https://data.sec.gov/submissions/CIK"+issuer.cik+".json",{headers,signal:AbortSignal.timeout(20000)});
+ if(!sr.ok) throw new Error("SEC submissions HTTP "+sr.status+" para "+ticker);
+ const sub=await sr.json() as {filings?:{recent?:Record<string,unknown[]>}}; const recent=sub.filings?.recent??{};
+ const forms=(recent.form??[]) as string[], accessions=(recent.accessionNumber??[]) as string[], dates=(recent.filingDate??[]) as string[], docs=(recent.primaryDocument??[]) as string[];
+ const candidates=forms.map((form,i)=>({form,accession:accessions[i],filed:dates[i],doc:docs[i]})).filter(x=>["20-F","10-K","40-F"].includes(x.form)&&typeof x.accession==="string"&&typeof x.filed==="string"&&typeof x.doc==="string").sort((x,y)=>String(y.filed).localeCompare(String(x.filed)));
+ const filing=candidates[0]; if(!filing) throw new Error("SEC sin filing anual 20-F/10-K/40-F para "+ticker);
+ const url=new URL("https://www.sec.gov/Archives/edgar/data/"+Number(issuer.cik)+"/"+filing.accession!.replace(/-/g,"")+"/"+filing.doc);
+ const response=await fetch(url,{headers,signal:AbortSignal.timeout(45000)}); if(!response.ok) throw new Error("SEC filing HTTP "+response.status+" para "+ticker);
+ const xml=await response.text(); if(!xml.toLowerCase().includes(issuer.legalName.toLowerCase())) throw new Error("SEC filing no coincide con "+issuer.legalName);
+ const points=parseInlineXbrlFundamentals(xml,filing.filed!,"SEC Inline XBRL ("+filing.form+")",String(Number(issuer.cik)));
+ if(!points.length||!points.some(p=>p.roe!=null||p.grossMargin!=null||p.leverage!=null||p.revGrowth!=null)) throw new Error("SEC filing anual sin ratios extraíbles para "+ticker);
+ return points;
+}
+
 export async function loadFmpFundamentals(ticker: string): Promise<FundamentalRecord[]> {
   const key = process.env.FMP_API_KEY?.trim();
   if (!key) throw new Error("FMP_API_KEY no configurada");
@@ -1136,6 +1164,7 @@ export async function loadEodhdFundamentals(ticker: string): Promise<Fundamental
 export async function loadNonUsFundamentals(ticker: string, companyName?: string): Promise<FundamentalRecord[]> {
   const providers = [
     { name: "ESEF/XBRL", load: () => loadEsefFundamentals(ticker, companyName) },
+    { name: "SEC Inline XBRL (foreign issuer)", load: () => loadSecForeignFundamentals(ticker) },
     ...(process.env.FMP_API_KEY?.trim() ? [{ name: "Financial Modeling Prep", load: () => loadFmpFundamentals(ticker) }] : []),
     ...(process.env.EODHD_API_KEY?.trim() ? [{ name: "EODHD (último fallback)", load: () => loadEodhdFundamentals(ticker) }] : []),
   ];
