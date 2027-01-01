@@ -335,7 +335,7 @@ test("integración real GLEIF: resuelve ASML por razón social exacta", {
 
 const runSecForeignLiveIntegration=process.env.RUN_SEC_FOREIGN_LIVE_INTEGRATION==="1";
 test("integración real SEC Inline XBRL: SAP Alemania y CRH Irlanda",{skip:!runSecForeignLiveIntegration},async()=>{
- for(const ticker of ["SAP.DE","CRH.L"]){const points=await loadSecForeignFundamentals(ticker);assert.ok(points.length>0,ticker+" sin periodos extraídos");assert.ok(points.some(p=>p.roe!=null||p.grossMargin!=null||p.leverage!=null),ticker+" sin ratios");assert.ok(points.every(p=>p.source?.startsWith("SEC Inline XBRL")));console.log("SEC_FOREIGN_XBRL_LIVE",JSON.stringify({ticker,points}));}
+ for(const ticker of ["ASML.AS","SAP.DE","CRH.L"]){const points=await loadSecForeignFundamentals(ticker);assert.ok(points.length>0,ticker+" sin periodos extraídos");assert.ok(points.some(p=>p.roe!=null||p.grossMargin!=null||p.leverage!=null),ticker+" sin ratios");assert.ok(points.every(p=>p.source?.startsWith("SEC Inline XBRL")));if(ticker==="ASML.AS"){const fy=points.find(p=>p.periodEnd==="2025-12-31");assert.ok(fy,"ASML falta FY2025");assert.ok(Math.abs((fy.roe??0)-0.4223)<0.002,"ASML ROE no concuerda con IFRS");assert.ok(Math.abs((fy.grossMargin??0)-0.5183)<0.002,"ASML gross margin no concuerda con IFRS");assert.ok(Math.abs((fy.leverage??0)-1.298)<0.01,"ASML leverage no concuerda con IFRS");assert.ok(Math.abs((fy.revGrowth??0)-0.1558)<0.002,"ASML revenue growth no concuerda con IFRS");}console.log("SEC_FOREIGN_XBRL_LIVE",JSON.stringify({ticker,points}));}
 });
 
 const runEsefLiveIntegration = process.env.RUN_ESEF_LIVE_INTEGRATION === "1";

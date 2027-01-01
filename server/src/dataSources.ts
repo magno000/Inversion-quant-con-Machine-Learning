@@ -973,6 +973,17 @@ export async function resolveLeiForTicker(ticker: string, companyName?: string):
 /** ESEF primario: informes locales y después índice público JSON:API de filings.xbrl.org. */
 export async function loadEsefFundamentals(ticker: string, companyName?: string): Promise<FundamentalRecord[]> {
   const lei = await resolveLeiForTicker(ticker, companyName);
+  const packageConfigRaw = process.env.ESEF_REPORT_PACKAGE_URLS_JSON?.trim();
+  if (packageConfigRaw) {
+    let packageConfig: Record<string, { url?: string; publishedAt?: string }> = {};
+    try { packageConfig = JSON.parse(packageConfigRaw) as typeof packageConfig; }
+    catch { throw new Error("ESEF_REPORT_PACKAGE_URLS_JSON debe ser un objeto JSON indexado por LEI"); }
+    const configured = packageConfig[lei];
+    if (configured?.url) {
+      try { return await loadEsefReportPackage(configured.url, lei, configured.publishedAt ?? null); }
+      catch (error) { console.warn("ESEF report package fallback:", error instanceof Error ? error.message : String(error)); }
+    }
+  }
   try {
     const local = await loadLocalEsefFundamentals(lei);
     if (local.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null)) return local;
