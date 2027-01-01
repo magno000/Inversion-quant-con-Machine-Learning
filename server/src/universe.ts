@@ -177,12 +177,15 @@ export async function fetchConstituents() {
     ["STOXX Europe 600", async () => ({ stocks: await wikiStoxx600(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Ibex 35", async () => ({ stocks: await wikiIbex35(), provider: "Wikipedia", cutoffDate: null, publicationDate: null })],
     ["Emergentes", async () => {
-      const result = await withFallback<IndexPayload & { actualProvider?: string }>([
-        { name: "iShares", load: async () => { const data = await isharesHoldings("239637", "ishares-msci-emerging-markets-etf", "EEM", "Emergentes"); return { stocks: data.stocks, cutoffDate: data.cutoffDate, publicationDate: null, actualProvider: "iShares" }; } },
-        { name: "Holdings oficiales EEM", load: async () => { const data = await loadSecNportConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: data.provider === "SEC N-PORT" ? data.filed : null, actualProvider: data.provider }; } },
-        { name: "Archivo local", load: async () => { const data = await loadLocalConstituents("Emergentes"); return { stocks: data.stocks.map((s) => ({ ...s, index: "Emergentes" })), cutoffDate: data.cutoffDate, publicationDate: null, actualProvider: "Archivo local" }; } },
-      ], (value) => value.stocks.length >= minimumConstituentCount("Emergentes"));
-      return { stocks: result.value.stocks, cutoffDate: result.value.cutoffDate, publicationDate: result.value.publicationDate, provider: result.value.actualProvider ?? result.provider };
+      // La función central prioriza el workbook EEM de BlackRock/iShares;
+      // después intenta SEC N-PORT y el CSV público alternativo de iShares.
+      const data = await loadSecNportConstituents("Emergentes");
+      return {
+        stocks: data.stocks.map((stock) => ({ ...stock, index: "Emergentes" })),
+        cutoffDate: data.cutoffDate,
+        publicationDate: data.provider === "SEC N-PORT" ? data.filed : null,
+        provider: data.provider,
+      };
     }],
   ];
   const coverage: Record<string, {
