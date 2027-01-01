@@ -660,11 +660,107 @@ function firstFact(facts: Map<string, { end: string; value: number }[]>, names: 
   return null;
 }
 
-export async function loadEsefFundamentals(ticker: string): Promise<FundamentalRecord[]> {
-  const mapPath = resolve(process.cwd(), "data", "esef", "lei-map.json");
-  const mapping = JSON.parse(await readFile(mapPath, "utf8")) as Record<string, string>;
-  const lei = mapping[ticker.toUpperCase()];
-  if (!lei || !/^[A-Z0-9]{20}$/.test(lei)) throw new Error("No hay LEI válido para " + ticker + " en data/esef/lei-map.json");
+type XbrlJsonFact = {
+  value?: string | number;
+  dimensions?: Record<string, string>;
+};
+type XbrlJsonReport = { facts?: Record<string, XbrlJsonFact> };
+
+function xbrlDate(value: string | undefined): string | null {
+  const match = value?.match(/(\d{4}-\d{2}-\d{2})/);
+  return match?.[1] ?? null;
+}
+
+function xbrlConceptLocalName(value: string | undefined): string {
+  return (value ?? "").split(":").at(-1)?.replace(/[^A-Za-z0-9]/g, "").toLowerCase() ?? "";
+}
+
+/** Convierte un informe xBRL-JSON (OIM) en ratios consolidados anuales. */
+export function parseXbrlJsonFundamentals(
+  input: unknown, lei: string, publishedAt: string | null,
+  source = "filings.xbrl.org ESEF",
+): FundamentalRecord[] {
+  if (!input || typeof input !== "object" || !("facts" in input))
+    throw new Error("xBRL-JSON inválido: falta el objeto facts");
+  const report = input as XbrlJsonReport;
+  if (!report.facts || typeof report.facts !== "object")
+    throw new Error("xBRL-JSON inválido: facts no es un objeto");
+  const expectedLei = lei.toUpperCase();
+  const facts: { concept: string; periodEnd: string; duration: boolean; days: number; value: number; unit: string }[] = [];
+  for (const fact of Object.values(report.facts)) {
+    const dims = fact?.dimensions;
+    if (!dims || typeof dims !== "object") continue;
+    // Solo hechos consolidados: se excluyen ejes/segmentos y otras dimensiones.
+    if (Object.keys(dims).some((key) => !["concept", "entity", "period", "unit"].includes(key))) continue;
+    const entity = (dims.entity ?? "").split(":").at(-1)?.toUpperCase();
+    if (entity !== expectedLei) continue;
+    const period = dims.period ?? "";
+    const pieces = period.split("/");
+    const end = xbrlDate(pieces.at(-1));
+    if (!end) continue;
+    const duration = pieces.length === 2;
+    const startDate = duration ? xbrlDate(pieces[0]) : null;
+    const days = startDate
+      ? Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(startDate + "T00:00:00Z")) / 86400000)
+      : 0;
+    // Solo duraciones anuales para PyG y hechos instantáneos para balance.
+    if (duration && (days < 300 || days > 400)) continue;
+    const value = Number(fact.value);
+    if (!Number.isFinite(value)) continue;
+    facts.push({
+      concept: xbrlConceptLocalName(dims.concept),
+      periodEnd: end, duration, days, value, unit: dims.unit ?? "",
+    });
+  }
+  const concepts = {
+    revenue: ["revenue", "revenuefromcontractswithcustomers", "revenuefromcontractwithcustomerexcludingassessedtax", "turnover"],
+    netIncome: ["profitloss", "profitlossfromcontinuingoperations", "profitlossattributabletoownersofparent"],
+    grossProfit: ["grossprofit", "grossprofitloss"],
+    equity: ["equity", "equityattributabletoownersofparent", "equityincludingportionattributabletononcontrollinginterests"],
+    liabilities: ["liabilities"],
+    currentLiabilities: ["liabilitiescurrent"],
+    nonCurrentLiabilities: ["liabilitiesnoncurrent"],
+  };
+  const pick = (periodEnd: string, names: string[], duration: boolean): number | null => {
+    for (const name of names) {
+      const match = facts.find((fact) => fact.periodEnd === periodEnd
+        && fact.duration === duration && fact.concept === name
+        && (!fact.unit || fact.unit.startsWith("iso4217:")));
+      if (match) return match.value;
+    }
+    return null;
+  };
+  const periodEnds = [...new Set(facts.filter((fact) => fact.duration).map((fact) => fact.periodEnd))].sort();
+  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 180) || 180);
+  const publication = xbrlDate(publishedAt ?? undefined);
+  const result: FundamentalRecord[] = [];
+  for (const periodEnd of periodEnds) {
+    const revenue = pick(periodEnd, concepts.revenue, true);
+    const netIncome = pick(periodEnd, concepts.netIncome, true);
+    const grossProfit = pick(periodEnd, concepts.grossProfit, true);
+    const equity = pick(periodEnd, concepts.equity, false);
+    const directLiabilities = pick(periodEnd, concepts.liabilities, false);
+    const currentLiabilities = pick(periodEnd, concepts.currentLiabilities, false);
+    const nonCurrentLiabilities = pick(periodEnd, concepts.nonCurrentLiabilities, false);
+    const liabilities = directLiabilities ?? (currentLiabilities != null && nonCurrentLiabilities != null
+      ? currentLiabilities + nonCurrentLiabilities : null);
+    if (revenue == null && netIncome == null) continue;
+    const priorEnds = periodEnds.filter((candidate) => candidate < periodEnd);
+    const previousRevenue = priorEnds.length
+      ? pick(priorEnds.at(-1)!, concepts.revenue, true) : null;
+    const filed = publication ?? new Date(Date.parse(periodEnd + "T00:00:00Z") + lag * 86400000).toISOString().slice(0, 10);
+    result.push({
+      filed, periodEnd, source, publicationEstimated: publication == null,
+      roe: netIncome != null && equity != null && equity !== 0 ? netIncome / Math.abs(equity) : null,
+      grossMargin: grossProfit != null && revenue != null && revenue !== 0 ? grossProfit / revenue : null,
+      leverage: liabilities != null && equity != null && equity !== 0 ? liabilities / Math.abs(equity) : null,
+      revGrowth: revenue != null && previousRevenue != null && previousRevenue !== 0 ? revenue / previousRevenue - 1 : null,
+    });
+  }
+  return result.sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
+}
+
+async function loadLocalEsefFundamentals(ticker: string, lei: string): Promise<FundamentalRecord[]> {
   const base = resolve(process.cwd(), "data", "esef");
   const leiPath = join(base, lei);
   let reports: string[] = [];
@@ -674,7 +770,7 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
     reports = [join(base, lei + ".xhtml"), join(base, lei + ".xml")].filter(existsSync);
   }
   if (!reports.length) throw new Error("No hay informes ESEF locales para el LEI " + lei);
-  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 120) || 120);
+  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 180) || 180);
   const points: FundamentalRecord[] = [];
   for (const xmlPath of reports.sort()) {
     const xml = await readFile(xmlPath, "utf8");
@@ -697,21 +793,19 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
     const revenueNames = ["Revenue", "RevenueFromContractsWithCustomers", "RevenueFromContractWithCustomerExcludingAssessedTax", "Turnover"];
     const netIncomeNames = ["ProfitLoss", "ProfitLossFromContinuingOperations"];
     const equityNames = ["Equity", "EquityAttributableToOwnersOfParent"];
-    const grossNames = ["GrossProfit"];
-    const liabilityNames = ["Liabilities"];
     const ends = [...new Set([...facts.values()].flat().map((item) => item.end))].sort();
     for (const periodEnd of ends) {
       const revenue = firstFact(facts, revenueNames, periodEnd);
       const netIncome = firstFact(facts, netIncomeNames, periodEnd);
       const equity = firstFact(facts, equityNames, periodEnd);
-      const gross = firstFact(facts, grossNames, periodEnd);
-      const liabilities = firstFact(facts, liabilityNames, periodEnd);
+      const gross = firstFact(facts, ["GrossProfit"], periodEnd);
+      const liabilities = firstFact(facts, ["Liabilities"], periodEnd);
       if (revenue == null && netIncome == null) continue;
-      const filed = publishedAt ?? new Date(new Date(periodEnd + "T00:00:00Z").getTime() + lag * 86400000).toISOString().slice(0, 10);
+      const filed = publishedAt ?? new Date(Date.parse(periodEnd + "T00:00:00Z") + lag * 86400000).toISOString().slice(0, 10);
       const previousRevenue = ends.filter((value) => value < periodEnd)
         .map((value) => firstFact(facts, revenueNames, value)).filter((value): value is number => value != null).at(-1);
       points.push({
-        filed, periodEnd, source: "ESEF/XBRL", publicationEstimated: !publishedAt,
+        filed, periodEnd, source: "ESEF/XBRL local", publicationEstimated: !publishedAt,
         roe: netIncome != null && equity ? netIncome / Math.abs(equity) : null,
         grossMargin: gross != null && revenue ? gross / revenue : null,
         leverage: liabilities != null && equity ? liabilities / Math.abs(equity) : null,
@@ -721,6 +815,129 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
   }
   return [...new Map(points.map((point) => [point.periodEnd + ":" + point.filed, point])).values()]
     .sort((a, b) => a.filed.localeCompare(b.filed));
+}
+
+/** ESEF primario: informes locales y después índice público JSON:API de filings.xbrl.org. */
+export async function loadEsefFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+  const mapPath = resolve(process.cwd(), "data", "esef", "lei-map.json");
+  const mapping = JSON.parse(await readFile(mapPath, "utf8")) as Record<string, string>;
+  const lei = mapping[ticker.toUpperCase()];
+  if (!lei || !/^[A-Z0-9]{20}$/.test(lei)) throw new Error("No hay LEI válido para " + ticker + " en data/esef/lei-map.json");
+  try {
+    const local = await loadLocalEsefFundamentals(ticker, lei);
+    if (local.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null)) return local;
+  } catch { /* el índice público es el siguiente proveedor */ }
+
+  const indexUrl = new URL("https://filings.xbrl.org/api/filings");
+  indexUrl.searchParams.set("filter[entity.lei]", lei);
+  indexUrl.searchParams.set("sort", "-period_end");
+  indexUrl.searchParams.set("page[size]", "10");
+  indexUrl.searchParams.set("include", "entity");
+  const userAgent = process.env.ESEF_USER_AGENT?.trim() || "InversionQuant/1.0 (public ESEF fundamentals research)";
+  const indexResponse = await fetch(indexUrl, {
+    signal: AbortSignal.timeout(30000),
+    headers: { accept: "application/vnd.api+json", "user-agent": userAgent },
+  });
+  if (!indexResponse.ok) throw new Error("filings.xbrl.org index HTTP " + indexResponse.status + " para " + ticker);
+  const index = await indexResponse.json() as {
+    data?: { id?: string; attributes?: Record<string, unknown>; relationships?: Record<string, { data?: { id?: string } }> }[];
+    included?: { id?: string; type?: string; attributes?: Record<string, unknown> }[];
+  };
+  const entities = new Map((index.included ?? []).filter((item) => item.type === "entity")
+    .map((item) => [item.id ?? "", item.attributes ?? {}]));
+  const rows = (index.data ?? []).filter((row) => {
+    const attrs = row.attributes ?? {};
+    const relationId = row.relationships?.entity?.data?.id ?? "";
+    const entity = entities.get(relationId) ?? {};
+    const rowLei = String(attrs.lei ?? entity.lei ?? entity.identifier ?? "").split(":").at(-1)?.toUpperCase();
+    if (rowLei && rowLei !== lei) return false;
+    const filingType = String(attrs.filing_system ?? attrs.regime ?? attrs.filing_type ?? attrs.fxo_id ?? row.id ?? "");
+    return /ESEF/i.test(filingType);
+  }).sort((a, b) => String(b.attributes?.period_end ?? "").localeCompare(String(a.attributes?.period_end ?? "")));
+  if (!rows.length) throw new Error("filings.xbrl.org no tiene informes ESEF indexados para el LEI " + lei);
+  const seenPeriods = new Set<string>();
+  const points: FundamentalRecord[] = [];
+  for (const row of rows) {
+    const attrs = row.attributes ?? {};
+    const periodEnd = xbrlDate(String(attrs.period_end ?? ""));
+    if (!periodEnd || seenPeriods.has(periodEnd)) continue;
+    const jsonPath = String(attrs.json_url ?? "");
+    if (!jsonPath) continue;
+    const jsonUrl = new URL(jsonPath, "https://filings.xbrl.org/");
+    if (jsonUrl.protocol !== "https:" || jsonUrl.hostname !== "filings.xbrl.org")
+      throw new Error("URL xBRL-JSON fuera del dominio esperado");
+    const reportResponse = await fetch(jsonUrl, {
+      signal: AbortSignal.timeout(60000),
+      headers: { accept: "application/json", "user-agent": userAgent },
+    });
+    if (!reportResponse.ok) throw new Error("xBRL-JSON HTTP " + reportResponse.status + " para " + ticker);
+    const report = await reportResponse.json() as unknown;
+    const publishedAt = xbrlDate(String(attrs.published ?? ""));
+    const parsed = parseXbrlJsonFundamentals(report, lei, publishedAt);
+    const selected = parsed.filter((point) => point.periodEnd === periodEnd);
+    if (selected.length) {
+      points.push(...selected);
+      seenPeriods.add(periodEnd);
+    }
+    if (seenPeriods.size >= 5) break;
+  }
+  if (!points.length) throw new Error("Los informes ESEF localizados para " + ticker + " no contienen ratios consolidados reconocibles");
+  return points.sort((a, b) => a.filed.localeCompare(b.filed));
+}
+
+export async function loadFmpFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+  const key = process.env.FMP_API_KEY?.trim();
+  if (!key) throw new Error("FMP_API_KEY no configurada");
+  const makeUrl = (endpoint: string) => {
+    const url = new URL("https://financialmodelingprep.com/stable/" + endpoint);
+    url.searchParams.set("symbol", ticker);
+    url.searchParams.set("period", "annual");
+    url.searchParams.set("limit", "10");
+    url.searchParams.set("apikey", key);
+    return url;
+  };
+  const headers = { accept: "application/json" };
+  const [incomeResponse, balanceResponse] = await Promise.all([
+    fetch(makeUrl("income-statement"), { signal: AbortSignal.timeout(30000), headers }),
+    fetch(makeUrl("balance-sheet-statement"), { signal: AbortSignal.timeout(30000), headers }),
+  ]);
+  if (!incomeResponse.ok) throw new Error("FMP income-statement HTTP " + incomeResponse.status);
+  if (!balanceResponse.ok) throw new Error("FMP balance-sheet-statement HTTP " + balanceResponse.status);
+  const income = await incomeResponse.json() as Record<string, unknown>[];
+  const balance = await balanceResponse.json() as Record<string, unknown>[];
+  if (!Array.isArray(income) || !Array.isArray(balance)) throw new Error("FMP devolvió un formato de estados financieros no válido");
+  const balanceByDate = new Map(balance.map((row) => [String(row.date ?? ""), row]));
+  const lag = Math.max(180, Number(process.env.FMP_UNKNOWN_PUBLICATION_LAG_DAYS ?? 180) || 180);
+  const result: FundamentalRecord[] = [];
+  for (const row of income) {
+    const periodEnd = xbrlDate(String(row.date ?? ""));
+    if (!periodEnd) continue;
+    const bs = balanceByDate.get(periodEnd) ?? {};
+    const num = (value: unknown) => value == null || value === "" ? null : Number(value);
+    const revenue = num(row.revenue);
+    const gross = num(row.grossProfit);
+    const netIncome = num(row.netIncome);
+    const equity = num(bs.totalStockholdersEquity ?? bs.totalStockholderEquity ?? bs.totalEquity);
+    const liabilities = num(bs.totalLiabilities);
+    // FMP documenta que filingDate internacional puede ser la fecha de cierre.
+    // Solo aceptamos acceptedDate si es posterior al cierre; en otro caso usamos
+    // un retardo conservador de 180 días y lo marcamos como estimado.
+    const accepted = xbrlDate(String(row.acceptedDate ?? ""));
+    const exact = accepted != null && accepted > periodEnd;
+    const filed = exact ? accepted! : new Date(Date.parse(periodEnd + "T00:00:00Z") + lag * 86400000).toISOString().slice(0, 10);
+    const previous = income.filter((candidate) => String(candidate.date ?? "") < periodEnd)
+      .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")))[0];
+    const previousRevenue = previous ? num(previous.revenue) : null;
+    result.push({
+      filed, periodEnd, source: "Financial Modeling Prep",
+      publicationEstimated: !exact,
+      roe: netIncome != null && equity != null && equity !== 0 ? netIncome / Math.abs(equity) : null,
+      grossMargin: gross != null && revenue != null && revenue !== 0 ? gross / revenue : null,
+      leverage: liabilities != null && equity != null && equity !== 0 ? liabilities / Math.abs(equity) : null,
+      revGrowth: revenue != null && previousRevenue != null && previousRevenue !== 0 ? revenue / previousRevenue - 1 : null,
+    });
+  }
+  return result.sort((a, b) => a.filed.localeCompare(b.filed));
 }
 
 export async function loadEodhdFundamentals(ticker: string): Promise<FundamentalRecord[]> {
@@ -769,7 +986,8 @@ export async function loadEodhdFundamentals(ticker: string): Promise<Fundamental
 export async function loadNonUsFundamentals(ticker: string): Promise<FundamentalRecord[]> {
   const providers = [
     { name: "ESEF/XBRL", load: () => loadEsefFundamentals(ticker) },
-    ...(process.env.EODHD_API_KEY?.trim() ? [{ name: "EODHD", load: () => loadEodhdFundamentals(ticker) }] : []),
+    ...(process.env.FMP_API_KEY?.trim() ? [{ name: "Financial Modeling Prep", load: () => loadFmpFundamentals(ticker) }] : []),
+    ...(process.env.EODHD_API_KEY?.trim() ? [{ name: "EODHD (último fallback)", load: () => loadEodhdFundamentals(ticker) }] : []),
   ];
   const errors: string[] = [];
   for (const provider of providers) {
