@@ -413,7 +413,7 @@ test("parser N-PORT normaliza clases estadounidenses para Yahoo Finance", () => 
   assert.equal(parseNportXml(xml)[0]?.symbol, "EXM-B");
 });
 
-const runEodhdIntegration = Boolean(process.env.EODHD_API_KEY?.trim());
+const runEodhdIntegration = process.env.RUN_EODHD_LIVE_INTEGRATION === "1" && Boolean(process.env.EODHD_API_KEY?.trim());
 test("integración real EODHD Fundamentals v1.1: ticker europeo", {
   skip: !runEodhdIntegration,
 }, async () => {
