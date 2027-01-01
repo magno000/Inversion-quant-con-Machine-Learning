@@ -378,7 +378,7 @@ test("ESEF original: descarga paquetes oficiales y extrae ratios desde iXBRL", {
     {
       country: "NL", issuer: "ASML", lei: "724500Y6DUVHQD6OXN27",
       urls: [
-        "https://www.afm.nl/downloadregisterfile.aspx?enc=W3+45r%2FEgSt+MtL1GWvLPE2Leqbp4xQg3ljkJhP4gElolUDJqF3I7FQeIjKtO175g4Ya2KHQjZ8euvIcHZsTslLKR9RpKISKvkIi%2FO+L4SizbfMZt2UTZXwo0vQAqXA3pMl2c9wGefET1WTUh9b7ZFvFjrJE2rMG6SDX4UEnHRNlCBRomBU8ucPTmAQrJ2+Iyi8DZ7WrC+eLQaBp7NYY9tNcW2MG0Ez4V448jHIxF0TtjY0703MSUGnQLV+DKZL8mV2z+DNMigbiAMSytmbVTdSYPm4FoUs8xfFWpdRrBFv4HadEZnoyK84VXWpvj091CuEQ%2FCNVRqx4YSYNANfAFFDlTTItDUgo%2FTE4hE9ehCbgHwEYeqL3BkwAYabbSpo+&type=financiele-verslaggeving",
+        "https://www.afm.nl/downloadregisterfile.aspx?enc=W3%2B45r%2FEgSt%2BMtL1GWvLPE2Leqbp4xQg3ljkJhP4gElolUDJqF3I7FQeIjKtO175g4Ya2KHQjZ8euvIcHZsTslLKR9RpKISKvkIi%2FO%2BL4SizbfMZt2UTZXwo0vQAqXA3pMl2c9wGefET1WTUh9b7ZFvFjrJE2rMG6SDX4UEnHRNlCBRomBU8ucPTmAQrJ2%2BIyi8DZ7WrC%2BeLQaBp7NYY9tNcW2MG0Ez4V448jHIxF0TtjY0703MSUGnQLV%2BDKZL8mV2z%2BDNMigbiAMSytmbVTdSYPm4FoUs8xfFWpdRrBFv4HadEZnoyK84VXWpvj091CuEQ%2FCNVRqx4YSYNANfAFFDlTTItDUgo%2FTE4hE9ehCbgHwEYeqL3BkwAYabbSpo%2B&type=financiele-verslaggeving",
         "https://www.investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
       ],
       publishedAt: "2026-02-25",
@@ -405,6 +405,14 @@ test("ESEF original: descarga paquetes oficiales y extrae ratios desde iXBRL", {
     assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null),
       item.issuer + ": no se extrajeron ratios desde el XHTML original");
     assert.ok(points.every((point) => point.source.includes("ESEF report package")));
+    if (item.issuer === "DOF Group") {
+      const fy = points.find((point) => point.periodEnd === "2025-12-31");
+      assert.ok(fy, "DOF ESEF original: falta FY2025");
+      assert.ok(Math.abs((fy.roe ?? 0) - 0.2285) < 0.003, "DOF ROE no concuerda con beneficio neto / patrimonio IFRS");
+      assert.ok(Math.abs((fy.leverage ?? 0) - 1.0298) < 0.01, "DOF apalancamiento no concuerda con pasivos / patrimonio");
+      assert.ok(Math.abs((fy.revGrowth ?? 0) - 0.3509) < 0.003, "DOF crecimiento de ingresos no concuerda con estados IFRS");
+      assert.equal(fy.grossMargin, null, "DOF no publica gross profit: no debe estimarse");
+    }
     if (item.issuer === "ASML") {
       const fy = points.find((point) => point.periodEnd === "2025-12-31");
       assert.ok(fy, "ASML ESEF original: falta FY2025");
