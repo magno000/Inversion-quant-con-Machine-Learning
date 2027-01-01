@@ -367,8 +367,13 @@ test("ESEF original: ASML Países Bajos y CRH Irlanda, descarga ZIP y extrae rat
   const cases = [
     {
       country: "NL", issuer: "ASML", lei: "724500Y6DUVHQD6OXN27",
-      url: "https://investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
+      url: "https://www.investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
       publishedAt: "2026-02-25",
+    },
+    {
+      country: "NO", issuer: "DOF Group", lei: "213800GIV9N2A714T434",
+      url: "https://mb.cision.com/Main/22689/4331547/4025620.zip",
+      publishedAt: "2026-04-08",
     },
     {
       country: "IE", issuer: "CRH", lei: "549300MIDJNNTH068E74",
@@ -382,6 +387,14 @@ test("ESEF original: ASML Países Bajos y CRH Irlanda, descarga ZIP y extrae rat
     assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null),
       item.issuer + ": no se extrajeron ratios desde el XHTML original");
     assert.ok(points.every((point) => point.source.includes("ESEF report package")));
+    if (item.issuer === "ASML") {
+      const fy = points.find((point) => point.periodEnd === "2025-12-31");
+      assert.ok(fy, "ASML ESEF original: falta FY2025");
+      assert.ok(Math.abs((fy.roe ?? 0) - 0.4223) < 0.003, "ASML ESEF ROE no concuerda con IFRS");
+      assert.ok(Math.abs((fy.grossMargin ?? 0) - 0.5183) < 0.003, "ASML ESEF margen bruto no concuerda con IFRS");
+      assert.ok(Math.abs((fy.leverage ?? 0) - 1.298) < 0.01, "ASML ESEF apalancamiento no concuerda con IFRS");
+      assert.ok(Math.abs((fy.revGrowth ?? 0) - 0.1558) < 0.003, "ASML ESEF crecimiento de ingresos no concuerda con IFRS");
+    }
     console.log("ESEF_PACKAGE_LIVE", JSON.stringify({
       country: item.country, issuer: item.issuer, periods: points.length,
       points: points.map(({ periodEnd, filed, publicationEstimated, roe, grossMargin, leverage, revGrowth }) =>
