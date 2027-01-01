@@ -16,8 +16,11 @@ jobs:
     env:
       RUN_SEC_NPORT_INTEGRATION: "1"
       RUN_UNIVERSE_DOUBLE_INTEGRATION: "1"
+      RUN_ESEF_LIVE_INTEGRATION: "1"
+      ESEF_USER_AGENT: ${{ vars.ESEF_USER_AGENT }}
       SEC_USER_AGENT: ${{ vars.SEC_USER_AGENT }}
       EODHD_API_KEY: ${{ secrets.EODHD_API_KEY || secrets.EODJD_API_KEY }}
+      FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
       EODHD_TEST_TICKER: ${{ vars.EODHD_TEST_TICKER || vars.EODJD_TEST_TICKER }}
     steps:
       - uses: actions/checkout@v4
