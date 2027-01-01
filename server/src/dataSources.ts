@@ -722,7 +722,11 @@ export async function loadEsefReportPackage(
     throw new Error("ESEF package URL: se exige HTTPS sin credenciales embebidas");
   const response = await fetch(url, {
     signal: AbortSignal.timeout(90000),
-    headers: { accept: "application/zip, application/octet-stream, */*" },
+    headers: {
+      accept: "application/zip, application/octet-stream, */*",
+      "user-agent": "Mozilla/5.0 (compatible; InversionQuant/1.0; +https://github.com/magno000/Inversion-quant-con-Machine-Learning)",
+      referer: "https://www.investor.asml.com/annual-reports/2025/downloads",
+    },
   });
   if (!response.ok) throw new Error("ESEF report package HTTP " + response.status + " (" + url.hostname + ")");
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
@@ -764,7 +768,10 @@ export async function loadEsefReportDocument(
     throw new Error("ESEF document URL: se exige HTTPS en filings.xbrl.org");
   const response = await fetch(url, {
     signal: AbortSignal.timeout(90000),
-    headers: { accept: "application/xhtml+xml, text/html;q=0.9, */*;q=0.8" },
+    headers: {
+      accept: "application/xhtml+xml, text/html;q=0.9, */*;q=0.8",
+      "user-agent": "Mozilla/5.0 (compatible; InversionQuant/1.0; +https://github.com/magno000/Inversion-quant-con-Machine-Learning)",
+    },
   });
   if (!response.ok) throw new Error("ESEF original XHTML HTTP " + response.status);
   const declaredLength = Number(response.headers.get("content-length") ?? 0);
