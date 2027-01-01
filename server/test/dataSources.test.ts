@@ -201,17 +201,17 @@ test("parser xBRL-JSON realista calcula ratios consolidados anuales y excluye di
       unit: "iso4217:EUR", ...extra,
     } };
   };
-  add("r23", "Revenue", "2023-01-01T00:00:00/2023-12-31T00:00:00", 1000);
-  add("p23", "ProfitLoss", "2023-01-01T00:00:00/2023-12-31T00:00:00", 100);
-  add("g23", "GrossProfit", "2023-01-01T00:00:00/2023-12-31T00:00:00", 400);
+  add("r23", "Revenue", "2023-01-01T00:00:00/2024-01-01T00:00:00", 1000);
+  add("p23", "ProfitLoss", "2023-01-01T00:00:00/2024-01-01T00:00:00", 100);
+  add("g23", "GrossProfit", "2023-01-01T00:00:00/2024-01-01T00:00:00", 400);
   add("e23", "Equity", "2023-12-31T00:00:00", 500);
   add("l23", "Liabilities", "2023-12-31T00:00:00", 900);
-  add("r24", "Revenue", "2024-01-01T00:00:00/2024-12-31T00:00:00", 1200);
-  add("p24", "ProfitLoss", "2024-01-01T00:00:00/2024-12-31T00:00:00", 150);
-  add("g24", "GrossProfit", "2024-01-01T00:00:00/2024-12-31T00:00:00", 500);
+  add("r24", "Revenue", "2024-01-01T00:00:00/2025-01-01T00:00:00", 1200);
+  add("p24", "ProfitLoss", "2024-01-01T00:00:00/2025-01-01T00:00:00", 150);
+  add("g24", "GrossProfit", "2024-01-01T00:00:00/2025-01-01T00:00:00", 500);
   add("e24", "Equity", "2024-12-31T00:00:00", 600);
   add("l24", "Liabilities", "2024-12-31T00:00:00", 1000);
-  add("segment", "Revenue", "2024-01-01T00:00:00/2024-12-31T00:00:00", 9999, { "ifrs-full:OperatingSegmentsAxis": "ifrs-full:EuropeMember" });
+  add("segment", "Revenue", "2024-01-01T00:00:00/2025-01-01T00:00:00", 9999, { "ifrs-full:OperatingSegmentsAxis": "ifrs-full:EuropeMember" });
   const points = parseXbrlJsonFundamentals({ facts }, lei, "2025-03-01");
   assert.equal(points.length, 2);
   assert.equal(points[1]?.source, "filings.xbrl.org ESEF");
