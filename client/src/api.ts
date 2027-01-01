@@ -165,7 +165,7 @@ export type GradientResult = {
 export type UniverseStatus = {
   meta: { fetchedAt?: string; totalDeduped?: number;
     coverage?: Record<string, { count: number; error: string | null; source: string;
-      provider?: string; cutoffDate?: string | null; publicationDate?: string | null; delayDays?: number | null; delayBasis?: "publication" | "cutoff" | "unknown" }> } | null;
+      provider?: string; cutoffDate?: string | null; publicationDate?: string | null; delayDays?: number | null; delayBasis?: "publication" | "cutoff" | "unknown"; cacheUsed?: boolean; cacheAgeDays?: number | null; cacheSavedAt?: string | null; fallbackError?: string | null }> } | null;
   total: number; withPrices: number; withFundamentals: number;
   fundamentalsBySymbol?: { symbol: string; source: string; publicationEstimated: boolean; estimatedAvailableFrom: string | null }[];
   byIndex: Record<string, { total: number; withPrices: number }>;
