@@ -765,7 +765,7 @@ export function parseXbrlJsonFundamentals(
   return result.sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
 }
 
-async function loadLocalEsefFundamentals(ticker: string, lei: string): Promise<FundamentalRecord[]> {
+async function loadLocalEsefFundamentals(lei: string): Promise<FundamentalRecord[]> {
   const base = resolve(process.cwd(), "data", "esef");
   const leiPath = join(base, lei);
   let reports: string[] = [];
@@ -829,7 +829,7 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
   const lei = mapping[ticker.toUpperCase()];
   if (!lei || !/^[A-Z0-9]{20}$/.test(lei)) throw new Error("No hay LEI válido para " + ticker + " en data/esef/lei-map.json");
   try {
-    const local = await loadLocalEsefFundamentals(ticker, lei);
+    const local = await loadLocalEsefFundamentals(lei);
     if (local.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null)) return local;
   } catch { /* el índice público es el siguiente proveedor */ }
 
