@@ -12,6 +12,9 @@ import {
   minimumConstituentCount,
   loadSecNportConstituents,
   loadEodhdFundamentals,
+  loadEsefFundamentals,
+  loadFmpFundamentals,
+  parseXbrlJsonFundamentals,
   nportXmlDocumentUrl,
   nportFilingMatchesSeries,
   parseInlineXbrl,
@@ -186,6 +189,81 @@ test("EODHD Fundamentals v1.1 acepta el JSON documentado simulado sin clave real
     if (previousKey === undefined) delete process.env.EODHD_API_KEY;
     else process.env.EODHD_API_KEY = previousKey;
   }
+});
+
+
+test("parser xBRL-JSON realista calcula ratios consolidados anuales y excluye dimensiones", () => {
+  const lei = "724500Y6DUVHQD6OXN27";
+  const facts: Record<string, { value: string; dimensions: Record<string, string> }> = {};
+  const add = (id: string, concept: string, period: string, value: number, extra: Record<string, string> = {}) => {
+    facts[id] = { value: String(value), dimensions: {
+      concept: "ifrs-full:" + concept, entity: "lei:" + lei, period,
+      unit: "iso4217:EUR", ...extra,
+    } };
+  };
+  add("r23", "Revenue", "2023-01-01T00:00:00/2023-12-31T00:00:00", 1000);
+  add("p23", "ProfitLoss", "2023-01-01T00:00:00/2023-12-31T00:00:00", 100);
+  add("g23", "GrossProfit", "2023-01-01T00:00:00/2023-12-31T00:00:00", 400);
+  add("e23", "Equity", "2023-12-31T00:00:00", 500);
+  add("l23", "Liabilities", "2023-12-31T00:00:00", 900);
+  add("r24", "Revenue", "2024-01-01T00:00:00/2024-12-31T00:00:00", 1200);
+  add("p24", "ProfitLoss", "2024-01-01T00:00:00/2024-12-31T00:00:00", 150);
+  add("g24", "GrossProfit", "2024-01-01T00:00:00/2024-12-31T00:00:00", 500);
+  add("e24", "Equity", "2024-12-31T00:00:00", 600);
+  add("l24", "Liabilities", "2024-12-31T00:00:00", 1000);
+  add("segment", "Revenue", "2024-01-01T00:00:00/2024-12-31T00:00:00", 9999, { "ifrs-full:OperatingSegmentsAxis": "ifrs-full:EuropeMember" });
+  const points = parseXbrlJsonFundamentals({ facts }, lei, "2025-03-01");
+  assert.equal(points.length, 2);
+  assert.equal(points[1]?.source, "filings.xbrl.org ESEF");
+  assert.equal(points[1]?.filed, "2025-03-01");
+  assert.equal(points[1]?.publicationEstimated, false);
+  assert.equal(points[1]?.roe, 0.25);
+  assert.equal(points[1]?.grossMargin, 500 / 1200);
+  assert.equal(points[1]?.leverage, 1000 / 600);
+  assert.equal(points[1]?.revGrowth, 0.2);
+});
+
+test("FMP fallback usa estados anuales y no confunde filingDate internacional con fecha de publicación", async () => {
+  const previousKey = process.env.FMP_API_KEY;
+  const previousFetch = globalThis.fetch;
+  process.env.FMP_API_KEY = "test-fmp-token";
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    const payload = url.includes("income-statement")
+      ? [{ date: "2024-12-31", filingDate: "2024-12-31", acceptedDate: null, revenue: 1200, grossProfit: 500, netIncome: 150 }]
+      : [{ date: "2024-12-31", totalStockholdersEquity: 600, totalLiabilities: 1000 }];
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const points = await loadFmpFundamentals("ASML");
+    assert.equal(points.length, 1);
+    assert.equal(points[0]?.source, "Financial Modeling Prep");
+    assert.equal(points[0]?.filed, "2025-06-29");
+    assert.equal(points[0]?.publicationEstimated, true);
+    assert.equal(points[0]?.roe, 0.25);
+    assert.equal(points[0]?.grossMargin, 500 / 1200);
+    assert.equal(urls.length, 2);
+    assert.ok(urls.every((url) => url.includes("apikey=test-fmp-token")));
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.FMP_API_KEY;
+    else process.env.FMP_API_KEY = previousKey;
+  }
+});
+
+const runEsefLiveIntegration = process.env.RUN_ESEF_LIVE_INTEGRATION === "1";
+test("integración real ESEF: descarga informe ASML desde índice documentado y extrae ratios", {
+  skip: !runEsefLiveIntegration,
+}, async () => {
+  const points = await loadEsefFundamentals("ASML.AS");
+  assert.ok(points.length > 0, "No se descargaron periodos ESEF reales de ASML");
+  assert.ok(points.some((point) => point.roe != null), "No se extrajo ROE de un informe real");
+  assert.ok(points.some((point) => point.grossMargin != null), "No se extrajo margen bruto de un informe real");
+  assert.ok(points.every((point) => point.source === "filings.xbrl.org ESEF" || point.source === "ESEF/XBRL local"));
+  console.log("ESEF_LIVE_ASML", JSON.stringify(points.map(({ periodEnd, filed, publicationEstimated, roe, grossMargin, leverage, revGrowth }) =>
+    ({ periodEnd, filed, publicationEstimated, roe, grossMargin, leverage, revGrowth }))));
 });
 
 const runDoubleUniverseIntegration = process.env.RUN_UNIVERSE_DOUBLE_INTEGRATION === "1";
