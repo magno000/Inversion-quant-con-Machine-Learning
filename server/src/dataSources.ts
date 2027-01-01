@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
@@ -24,7 +24,12 @@ export type FundamentalRecord = {
 };
 
 const INDEX_FILES: Record<string, string> = {
+  "S&P 500": "sp-500",
   "Russell 3000": "russell-3000",
+  "Nasdaq 100": "nasdaq-100",
+  "EuroStoxx 50": "eurostoxx-50",
+  "STOXX Europe 600": "stoxx-europe-600",
+  "Ibex 35": "ibex-35",
   "Emergentes": "emerging-markets",
 };
 const SEC_FUND_CONFIG: Record<string, { cik: string; seriesName: string; seriesId?: string }> = {
@@ -128,6 +133,68 @@ export async function withFallback<T>(
     }
   }
   throw new Error("Ningún proveedor pudo cargar la composición. " + errors.join(" | "));
+}
+
+export type PersistentConstituentCacheResult<T> = {
+  value: T; cacheUsed: boolean; cacheAgeDays: number | null;
+  cacheSavedAt: string | null; fallbackError: string | null;
+};
+
+/** Persiste solo composiciones completas y válidas; usa la última ante fallos. */
+export async function withPersistentConstituentCache<T extends {
+  stocks: ConstituentRecord[]; provider: string;
+  cutoffDate: string | null; publicationDate: string | null;
+}>(
+  index: string, load: () => Promise<T>, minimum = minimumConstituentCount(index),
+  cacheDir = resolve(process.cwd(), "data", "cache"), now = new Date(),
+): Promise<PersistentConstituentCacheResult<T>> {
+  const slug = INDEX_FILES[index];
+  if (!slug) throw new Error("No hay identificador de caché para " + index);
+  const cachePath = join(cacheDir, "index-" + slug + ".json");
+  const valid = (value: unknown): value is {
+    version: 1; index: string; stocks: ConstituentRecord[]; provider: string;
+    cutoffDate: string | null; publicationDate: string | null; savedAt: string;
+  } => {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return item.version === 1 && item.index === index
+      && typeof item.provider === "string" && item.provider.length > 0
+      && Array.isArray(item.stocks) && item.stocks.length >= minimum
+      && item.stocks.every((stock) => !!stock && typeof stock.symbol === "string"
+        && /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(stock.symbol)
+        && typeof stock.name === "string" && typeof stock.sector === "string")
+      && (item.cutoffDate === null || typeof item.cutoffDate === "string")
+      && (item.publicationDate === null || typeof item.publicationDate === "string")
+      && typeof item.savedAt === "string" && Number.isFinite(Date.parse(item.savedAt));
+  };
+  let failure: string;
+  try {
+    const value = await load();
+    if (!value || !Array.isArray(value.stocks) || value.stocks.length < minimum)
+      throw new Error("cobertura insuficiente: " + (value?.stocks?.length ?? 0) + " constituyentes; mínimo " + minimum);
+    const savedAt = now.toISOString();
+    const payload = { version: 1 as const, index, stocks: value.stocks, provider: value.provider,
+      cutoffDate: value.cutoffDate, publicationDate: value.publicationDate, savedAt };
+    await mkdir(cacheDir, { recursive: true });
+    const temporaryPath = cachePath + "." + process.pid + ".tmp";
+    await writeFile(temporaryPath, JSON.stringify(payload), "utf8");
+    await rename(temporaryPath, cachePath);
+    return { value, cacheUsed: false, cacheAgeDays: null, cacheSavedAt: savedAt, fallbackError: null };
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  try {
+    const cached = JSON.parse(await readFile(cachePath, "utf8")) as unknown;
+    if (!valid(cached)) throw new Error("caché ausente, dañada o con cobertura insuficiente");
+    const value = { stocks: cached.stocks, provider: cached.provider,
+      cutoffDate: cached.cutoffDate, publicationDate: cached.publicationDate } as T;
+    return { value, cacheUsed: true,
+      cacheAgeDays: delayDays(cached.savedAt.slice(0, 10), now),
+      cacheSavedAt: cached.savedAt, fallbackError: failure };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(failure + "; no se pudo usar la caché persistente de " + index + ": " + detail);
+  }
 }
 
 export function filterPointInTime<T extends { filed: string }>(points: T[], asOf: string): T[] {
@@ -434,23 +501,6 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
   }
   if (!candidates.length) throw new Error("SEC submissions no contiene filings NPORT-P recientes para " + seriesName);
 
-  // Se conserva la caché y se valida contra el filing más reciente de ESTA serie,
-  // no contra el último reportDate de todo el registrante (los fondos pueden
-  // tener cierres fiscales distintos, como EEM frente a iShares Trust).
-  let cached: { stocks: ConstituentRecord[]; cutoffDate: string; filed: string; cachedAt: number; provider: string } | null = null;
-  try {
-    const parsedCache = JSON.parse(await readFile(cachePath, "utf8")) as {
-      stocks?: ConstituentRecord[]; cutoffDate?: string; filed?: string; cachedAt?: number; provider?: string;
-    };
-    // Se descartan cachés anteriores sin proveedor explícito: podrían contener
-    // el workbook de BlackRock y no deben etiquetarse como SEC N-PORT.
-    if (parsedCache.provider === "SEC N-PORT" && Array.isArray(parsedCache.stocks)
-      && parsedCache.cutoffDate && parsedCache.filed && parsedCache.cachedAt) {
-      cached = { stocks: parsedCache.stocks, cutoffDate: parsedCache.cutoffDate,
-        filed: parsedCache.filed, cachedAt: parsedCache.cachedAt, provider: "SEC N-PORT" };
-    }
-  } catch { /* caché ausente, antigua o dañada */ }
-
   // Los índices HTML completos son pesados y duplican peticiones. El endpoint
   // index-headers.html contiene SERIES-ID y los metadatos de presentación en
   // una respuesta pequeña; se consulta primero y solo se descarga el XML del
@@ -474,12 +524,6 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
         }
         const filingHeaders = await headerResponse.text();
         if (!nportFilingMatchesSeries(filingHeaders, seriesName, fundConfig.seriesId)) return null;
-
-        if (cached
-          && cached.cutoffDate >= String(filing.report)
-          && cached.filed >= String(filing.filed)
-          && cached.stocks.length >= minimum
-          && Date.now() - cached.cachedAt < 24 * 60 * 60 * 1000) return cached;
 
         // SEC publica primary_doc.xml tanto en la raíz como, en filings
         // recientes, bajo xslFormNPORT-P_X01. Probar ambas rutas evita depender
