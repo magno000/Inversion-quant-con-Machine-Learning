@@ -5,7 +5,7 @@
 // y SEC EDGAR (ratios EE. UU. point-in-time por fecha de presentación).
 // La composición es la actual: el backtest tiene sesgo de supervivencia.
 import { eq } from "drizzle-orm";
-import { parseStooqMonthlyCsv, retryDelayMs, retryIsDue, stooqSymbolCandidates } from "./marketData.js";
+import { currencyForMarketSymbol, parseStooqMonthlyCsv, retryDelayMs, retryIsDue, stooqSymbolCandidates } from "./marketData.js";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
 import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, parseIsharesCutoffDate, secRequestHeaders, withFallback, withPersistentConstituentCache, type FundamentalRecord } from "./dataSources.js";
@@ -338,7 +338,7 @@ async function fetchStooqMonthly(symbol: string) {
       const url = `https://stooq.com/q/d/l/?s=${encodeURIComponent(candidate)}&i=m`;
       const res = await fetchRetry(url, { headers: { ...UA_BROWSER, accept: "text/csv,text/plain,*/*" } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { prices: parseStooqMonthlyCsv(await res.text()), currency: null };
+      return { prices: parseStooqMonthlyCsv(await res.text()), currency: currencyForMarketSymbol(symbol) };
     } catch (error) {
       errors.push(candidate + ": " + (error instanceof Error ? error.message : String(error)));
     }

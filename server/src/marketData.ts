@@ -7,6 +7,17 @@ export const STOOQ_SUFFIX_BY_YAHOO: Record<string, string> = {
   SW: "ch", ST: "se", CO: "dk", OL: "no", HE: "fi", WA: "pl",
   BR: "be", IR: "ie", LS: "pt", AT: "gr", VI: "at",
 };
+export const YAHOO_MARKET_CURRENCY: Record<string, string> = {
+  L: "GBP", DE: "EUR", PA: "EUR", MC: "EUR", MI: "EUR", AS: "EUR",
+  SW: "CHF", ST: "SEK", CO: "DKK", OL: "NOK", HE: "EUR", WA: "PLN",
+  BR: "EUR", IR: "EUR", LS: "EUR", AT: "EUR", VI: "EUR",
+};
+export function currencyForMarketSymbol(symbol: string): string | null {
+  const normalized = symbol.trim().toUpperCase();
+  const match = normalized.match(/^[A-Z0-9-]+[.-]([A-Z]{1,3})$/);
+  if (match) return YAHOO_MARKET_CURRENCY[match[1] ?? ""] ?? null;
+  return /^[A-Z0-9-]+$/.test(normalized) ? "USD" : null;
+}
 export function stooqSymbolCandidates(symbol: string): string[] {
   const normalized = symbol.trim().toUpperCase();
   const match = normalized.match(/^([A-Z0-9-]+)[.-]([A-Z]{1,3})$/);

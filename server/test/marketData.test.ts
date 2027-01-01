@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseStooqMonthlyCsv, retryDelayMs, retryIsDue, stooqSymbolCandidates } from "../src/marketData.js";
+import { currencyForMarketSymbol, parseStooqMonthlyCsv, retryDelayMs, retryIsDue, stooqSymbolCandidates } from "../src/marketData.js";
 
 test("Stooq ticker mapping preserves European market suffixes", () => {
   assert.deepEqual(stooqSymbolCandidates("VOD.L"), ["vod.uk"]);
@@ -10,6 +10,10 @@ test("Stooq ticker mapping preserves European market suffixes", () => {
   assert.deepEqual(stooqSymbolCandidates("UNKNOWN.XYZ"), []);
   assert.deepEqual(stooqSymbolCandidates("AAPL"), ["aapl.us"]);
   assert.deepEqual(stooqSymbolCandidates("BRK-B"), ["brk-b.us"]);
+  assert.equal(currencyForMarketSymbol("VOD-L"), "GBP");
+  assert.equal(currencyForMarketSymbol("SAP.DE"), "EUR");
+  assert.equal(currencyForMarketSymbol("NESN.SW"), "CHF");
+  assert.equal(currencyForMarketSymbol("AAPL"), "USD");
 });
 
 test("Stooq CSV parser accepts valid monthly OHLC data and rejects invalid payloads", () => {
