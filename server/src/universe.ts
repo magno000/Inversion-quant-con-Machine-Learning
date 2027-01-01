@@ -463,7 +463,7 @@ export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
     try {
       let points: FundamentalPoint[];
       if (!isUsIndexMembership(row.indicesJson)) {
-        points = await loadNonUsFundamentals(row.symbol);
+        points = await loadNonUsFundamentals(row.symbol, row.name);
       } else {
         const cik = ciks.get(row.symbol.toUpperCase()) ?? ciks.get(row.symbol.replace(/-/g, ".")) ?? ciks.get(row.symbol.replace(/\./g, "-"));
         if (!cik) throw new Error("sin CIK en SEC EDGAR");
