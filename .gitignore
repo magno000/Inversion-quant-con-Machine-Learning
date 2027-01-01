@@ -29,8 +29,15 @@ build/
 coverage/
 *.tsbuildinfo
 
-# Datos locales y bases de datos
+# Datos locales y bases de datos. Se versionan solo el mapa LEI de ejemplo
+# y su guía; informes ESEF, cachés y composiciones descargadas siguen excluidos.
 data/
+!data/
+data/*
+!data/esef/
+data/esef/*
+!data/esef/lei-map.json
+!data/esef/README.md
 *.db
 *.db-shm
 *.db-wal
