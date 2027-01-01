@@ -30,3 +30,6 @@ jobs:
         run: |
           export SEC_USER_AGENT="$(printf '%s' "$SEC_USER_AGENT" | tr -d '\r\n')"
           npm test
+      - name: Build (independiente del resultado de las pruebas de integración)
+        if: always()
+        run: npm run build
