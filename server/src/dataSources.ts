@@ -771,9 +771,9 @@ export async function loadEsefReportDocument(
   if (declaredLength > 100 * 1024 * 1024) throw new Error("ESEF original XHTML supera el límite de 100 MB");
   const xml = await response.text();
   if (Buffer.byteLength(xml, "utf8") > 100 * 1024 * 1024) throw new Error("ESEF original XHTML supera el límite de 100 MB");
-  if (!/<(?:[A-Za-z0-9_-]+:)?nonfraction\\b/i.test(xml))
+  if (!/<(?:[A-Za-z0-9_-]+:)?nonfraction\b/i.test(xml))
     throw new Error("ESEF original XHTML no contiene hechos Inline XBRL");
-  const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\\b[^>]*>([^<]+)<\\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
+  const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
     .map((match) => (match[1] ?? "").trim().toUpperCase());
   if (!identifiers.includes(lei.toUpperCase()))
     throw new Error("ESEF original XHTML: LEI del informe no coincide con " + lei);
