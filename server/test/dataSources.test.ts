@@ -297,11 +297,24 @@ test("ratios xBRL contrastados con cifras IFRS publicadas en el ESEF real de ASM
 });
 
 const runFmpLiveIntegration = Boolean(process.env.FMP_API_KEY?.trim());
-test("integración real FMP: estados financieros de un emisor europeo", {
+test("integración real FMP: distingue falta de cobertura del plan (HTTP 402)", {
   skip: !runFmpLiveIntegration,
-}, async () => {
+}, async (t) => {
   const ticker = process.env.FMP_TEST_TICKER?.trim() || "ASML";
-  const points = await loadFmpFundamentals(ticker);
+  let points: Awaited<ReturnType<typeof loadFmpFundamentals>>;
+  try {
+    points = await loadFmpFundamentals(ticker);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // HTTP 402 es una restricción de producto/plan de FMP, no un fallo de
+    // autenticación ni una regresión del adaptador. Se registra explícitamente
+    // como cobertura no disponible y no se presenta como integración validada.
+    if (/FMP (?:income-statement|balance-sheet-statement) HTTP 402/.test(message)) {
+      t.skip("FMP ha rechazado el endpoint por plan/cobertura (HTTP 402); usar ESEF/EODHD");
+      return;
+    }
+    throw error;
+  }
   assert.ok(points.length > 0, "FMP no devolvió estados anuales para " + ticker);
   assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null),
     "FMP no devolvió ratios calculables para " + ticker);
