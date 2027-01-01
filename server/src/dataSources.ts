@@ -660,6 +660,88 @@ function firstFact(facts: Map<string, { end: string; value: number }[]>, names: 
   return null;
 }
 
+/** Calcula ratios desde hechos iXBRL extraídos de un informe XHTML ESEF. */
+export function parseInlineXbrlFundamentals(
+  xml: string, publishedAt: string | null, source = "ESEF report package",
+): FundamentalRecord[] {
+  const facts = parseInlineXbrl(xml);
+  const names = {
+    revenue: ["Revenue", "RevenueFromContractsWithCustomers", "RevenueFromContractWithCustomerExcludingAssessedTax", "Turnover"],
+    netIncome: ["ProfitLoss", "ProfitLossFromContinuingOperations", "ProfitLossAttributableToOwnersOfParent", "ProfitLossAttributableToOwnersOfParentAndOtherEquityHoldersOfParent"],
+    equity: ["Equity", "EquityAttributableToOwnersOfParent", "EquityIncludingPortionAttributableToNoncontrollingInterests"],
+    grossProfit: ["GrossProfit", "GrossProfitLoss"],
+    liabilities: ["Liabilities", "LiabilitiesCurrent", "LiabilitiesNoncurrent"],
+  };
+  const ends = [...new Set([...facts.values()].flat().map((item) => item.end))].sort();
+  const points: FundamentalRecord[] = [];
+  const lag = Math.max(1, Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS ?? 180) || 180);
+  for (const periodEnd of ends) {
+    const revenue = firstFact(facts, names.revenue, periodEnd);
+    const netIncome = firstFact(facts, names.netIncome, periodEnd);
+    const equity = firstFact(facts, names.equity, periodEnd);
+    const gross = firstFact(facts, names.grossProfit, periodEnd);
+    const directLiabilities = firstFact(facts, ["Liabilities"], periodEnd);
+    const currentLiabilities = firstFact(facts, ["LiabilitiesCurrent"], periodEnd);
+    const nonCurrentLiabilities = firstFact(facts, ["LiabilitiesNoncurrent"], periodEnd);
+    const liabilities = directLiabilities ?? (currentLiabilities != null && nonCurrentLiabilities != null
+      ? currentLiabilities + nonCurrentLiabilities : null);
+    if (revenue == null && netIncome == null) continue;
+    const filed = publishedAt ?? new Date(Date.parse(periodEnd + "T00:00:00Z") + lag * 86400000).toISOString().slice(0, 10);
+    const previousRevenue = ends.filter((value) => value < periodEnd)
+      .map((value) => firstFact(facts, names.revenue, value))
+      .filter((value): value is number => value != null).at(-1);
+    points.push({
+      filed, periodEnd, source, publicationEstimated: publishedAt == null,
+      roe: netIncome != null && equity != null && equity !== 0 ? netIncome / Math.abs(equity) : null,
+      grossMargin: gross != null && revenue != null && revenue !== 0 ? gross / revenue : null,
+      leverage: liabilities != null && equity != null && equity !== 0 ? liabilities / Math.abs(equity) : null,
+      revGrowth: revenue != null && previousRevenue != null && previousRevenue !== 0 ? revenue / previousRevenue - 1 : null,
+    });
+  }
+  return points.sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
+}
+
+/**
+ * Descarga y extrae un XBRL Report Package ESEF original (.zip).
+ * La URL debe proceder de una fuente oficial del emisor/OAM configurada por el operador.
+ */
+export async function loadEsefReportPackage(
+  packageUrl: string, lei: string, publishedAt: string | null = null,
+): Promise<FundamentalRecord[]> {
+  const url = new URL(packageUrl);
+  if (url.protocol !== "https:" || url.username || url.password)
+    throw new Error("ESEF package URL: se exige HTTPS sin credenciales embebidas");
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(90000),
+    headers: { accept: "application/zip, application/octet-stream, */*" },
+  });
+  if (!response.ok) throw new Error("ESEF report package HTTP " + response.status + " (" + url.hostname + ")");
+  const declaredLength = Number(response.headers.get("content-length") ?? 0);
+  if (declaredLength > 100 * 1024 * 1024) throw new Error("ESEF report package supera el límite de 100 MB");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > 100 * 1024 * 1024) throw new Error("ESEF report package supera el límite de 100 MB");
+  const entries = zipEntries(bytes);
+  const reports = [...entries.entries()]
+    .filter(([name, content]) => /\.(?:xhtml|html)$/i.test(name)
+      && /<(?:[A-Za-z0-9_-]+:)?nonfraction\b/i.test(content.toString("utf8")));
+  if (!reports.length) throw new Error("ESEF report package no contiene un informe XHTML Inline XBRL");
+  const points: FundamentalRecord[] = [];
+  for (const [name, content] of reports) {
+    const xml = content.toString("utf8");
+    // La identidad del emisor debe estar presente en el informe y coincidir con el LEI solicitado.
+    const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
+      .map((match) => (match[1] ?? "").trim().toUpperCase());
+    if (identifiers.length && !identifiers.includes(lei.toUpperCase()))
+      throw new Error("ESEF package " + name + ": LEI del informe no coincide con " + lei);
+    points.push(...parseInlineXbrlFundamentals(xml, publishedAt, "ESEF report package (" + url.hostname + ")"));
+  }
+  const unique = [...new Map(points.map((point) => [point.periodEnd + ":" + point.filed, point])).values()]
+    .sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
+  if (!unique.length || !unique.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null))
+    throw new Error("ESEF package no produjo ratios financieros consolidados para LEI " + lei);
+  return unique;
+}
+
 type XbrlJsonFact = {
   value?: string | number;
   dimensions?: Record<string, string>;
