@@ -694,7 +694,7 @@ function firstDetailedFact(facts:Map<string,DetailedInlineFact[]>,names:string[]
 }
 export function parseInlineXbrlFundamentals(xml:string,publishedAt:string|null,source="ESEF report package",expectedEntity?:string):FundamentalRecord[]{
   const facts=parseInlineXbrlDetailed(xml,expectedEntity);
-  const names={revenue:["Revenue","RevenueFromContractsWithCustomers","RevenueFromContractWithCustomerExcludingAssessedTax","Turnover"],netIncome:["ProfitLoss","ProfitLossFromContinuingOperations","ProfitLossAttributableToOwnersOfParent"],equity:["Equity","EquityAttributableToOwnersOfParent","EquityIncludingPortionAttributableToNoncontrollingInterests"],grossProfit:["GrossProfit","GrossProfitLoss"]};
+  const names={revenue:["Revenue","RevenueFromContractsWithCustomers","RevenueFromContractWithCustomerExcludingAssessedTax","Turnover"],netIncome:["ProfitLoss","ProfitLossFromContinuingOperations","ProfitLossAttributableToOwnersOfParent","NetIncomeLoss"],equity:["Equity","EquityAttributableToOwnersOfParent","EquityIncludingPortionAttributableToNoncontrollingInterests","StockholdersEquity"],grossProfit:["GrossProfit","GrossProfitLoss"]};
   const ends=[...new Set([...facts.values()].flat().filter(x=>x.durationDays!=null&&x.durationDays>=300&&x.durationDays<=400).map(x=>x.end))].sort();
   const out:FundamentalRecord[]=[]; const lag=Math.max(1,Number(process.env.FUNDAMENTALS_UNKNOWN_PUBLICATION_LAG_DAYS??180)||180);
   for(const end of ends){
@@ -1061,7 +1061,7 @@ export async function loadSecForeignFundamentals(ticker:string):Promise<Fundamen
  const filing=candidates[0]; if(!filing) throw new Error("SEC sin filing anual 20-F/10-K/40-F para "+ticker);
  const url=new URL("https://www.sec.gov/Archives/edgar/data/"+Number(issuer.cik)+"/"+filing.accession!.replace(/-/g,"")+"/"+filing.doc);
  const response=await fetch(url,{headers,signal:AbortSignal.timeout(45000)}); if(!response.ok) throw new Error("SEC filing HTTP "+response.status+" para "+ticker);
- const xml=await response.text(); if(process.env.DEBUG_XBRL==="1"&&ticker.toUpperCase()==="ASML.AS"){const facts=parseInlineXbrlDetailed(xml,String(Number(issuer.cik)));console.log("ASML_XBRL_FACT_DEBUG",JSON.stringify([...facts.entries()].filter(([name])=>/profit|income|equity|liabilit/i.test(name)).map(([name,values])=>({name,values:values.filter(value=>value.end==="2025-12-31")}))));} if(!xml.toLowerCase().includes(issuer.legalName.toLowerCase())) throw new Error("SEC filing no coincide con "+issuer.legalName);
+ const xml=await response.text(); if(!xml.toLowerCase().includes(issuer.legalName.toLowerCase())) throw new Error("SEC filing no coincide con "+issuer.legalName);
  const points=parseInlineXbrlFundamentals(xml,filing.filed!,"SEC Inline XBRL ("+filing.form+")",String(Number(issuer.cik)));
  if(!points.length||!points.some(p=>p.roe!=null||p.grossMargin!=null||p.leverage!=null||p.revGrowth!=null)) throw new Error("SEC filing anual sin ratios extraíbles para "+ticker);
  return points;
