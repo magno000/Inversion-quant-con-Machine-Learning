@@ -700,7 +700,11 @@ export function parseInlineXbrlFundamentals(xml:string,publishedAt:string|null,s
   for(const end of ends){
     const revenue=firstDetailedFact(facts,names.revenue,end,"duration"), net=firstDetailedFact(facts,names.netIncome,end,"duration"), equity=firstDetailedFact(facts,names.equity,end,"instant"), gross=firstDetailedFact(facts,names.grossProfit,end,"duration");
     const liab=firstDetailedFact(facts,["Liabilities"],end,"instant"), curr=firstDetailedFact(facts,["LiabilitiesCurrent"],end,"instant"), noncurr=firstDetailedFact(facts,["LiabilitiesNoncurrent"],end,"instant");
-    const liabilities=liab??(curr!=null&&noncurr!=null?curr+noncurr:null);
+    const assets=firstDetailedFact(facts,["Assets"],end,"instant");
+    // Algunos emisores ESEF no etiquetan un hecho consolidado directo de
+    // pasivos. En ese caso se deriva por la identidad IFRS: pasivos = activos - patrimonio.
+    const liabilities=liab??(curr!=null&&noncurr!=null?curr+noncurr:
+      assets!=null&&equity!=null?assets-equity:null);
     if(revenue==null&&net==null) continue;
     const filed=publishedAt??new Date(Date.parse(end+"T00:00:00Z")+lag*86400000).toISOString().slice(0,10);
     const prev=ends.filter(x=>x<end).map(x=>firstDetailedFact(facts,names.revenue,x,"duration")).filter((x):x is number=>x!=null).at(-1);

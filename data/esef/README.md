@@ -33,3 +33,12 @@ Para DOF FY2025, el resultado ESEF fue ROE 22,85 %, pasivos/patrimonio 1,0298x y
 En CRH, los periodos se extraen correctamente, pero `publicationEstimated=true` indica que la fecha de publicación procede del retardo conservador configurado y no de un sello de depósito confirmado.
 
 **Límite de cobertura:** estas pruebas demuestran la extracción de paquetes originales en dos países y la compatibilidad con sus particularidades de taxonomía. No demuestran todavía cobertura ESEF completa de Europa ni validación del paquete original de ASML. La fixture IFRS de ASML sigue siendo una referencia de cifras, no una prueba de descarga y parsing de su ZIP original.
+
+
+## ASML: paquete ESEF original desde el registro AFM
+
+La integración `RUN_ESEF_ASML_ORIGINAL_LIVE_INTEGRATION=1` resuelve la ficha del filing 2025 en el registro oficial AFM, extrae de esa ficha el enlace de descarga `.xbri`, conserva Referer/cookies y descarga el paquete binario original durante GitHub Actions. No depende del índice secundario `filings.xbrl.org`, del SEC, de un PDF ni de fixtures.
+
+El lector valida la cabecera ZIP, localiza el XHTML Inline XBRL, comprueba el LEI `724500Y6DUVHQD6OXN27` y calcula los ratios IFRS consolidados. Si el informe no etiqueta directamente los pasivos, los deriva únicamente cuando están presentes activos y patrimonio consolidados para el mismo instante: `pasivos = activos - patrimonio`.
+
+Resultados observados en el paquete original ASML FY2025: ROE 42,2287 %, margen bruto 51,8298 % y crecimiento de ingresos 15,5837 %. El apalancamiento se contrasta con pasivos derivados de activos menos patrimonio. La fecha de presentación usada es 25-02-2026, tomada del registro AFM.
