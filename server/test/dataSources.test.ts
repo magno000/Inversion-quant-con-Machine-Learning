@@ -1,7 +1,7 @@
 import "../src/env.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchConstituents, INDEX_LABELS } from "../src/universe.js";
@@ -241,7 +241,7 @@ test("parser xBRL-JSON realista calcula ratios consolidados anuales y excluye di
   assert.equal(points[1]?.roe, 0.25);
   assert.equal(points[1]?.grossMargin, 500 / 1200);
   assert.equal(points[1]?.leverage, 1000 / 600);
-  assert.equal(points[1]?.revGrowth, 0.2);
+  assert.ok(Math.abs((points[1]?.revGrowth ?? 0) - 0.2) < 1e-12);
 });
 
 test("FMP fallback usa estados anuales y no confunde filingDate internacional con fecha de publicación", async () => {
@@ -274,6 +274,27 @@ test("FMP fallback usa estados anuales y no confunde filingDate internacional co
   }
 });
 
+
+
+test("ratios xBRL contrastados con cifras IFRS publicadas en el ESEF real de ASML 2025", async () => {
+  const fixture = JSON.parse(await readFile(new URL("./fixtures/asml-2025-esef-facts.json", import.meta.url), "utf8")) as {
+    metadata: { lei: string; publishedAt: string; periodEnd: string; source: string };
+    report: unknown;
+  };
+  const points = parseXbrlJsonFundamentals(fixture.report, fixture.metadata.lei, fixture.metadata.publishedAt);
+  const point = points.find((item) => item.periodEnd === fixture.metadata.periodEnd);
+  assert.ok(point, "No se reconstruyó el ejercicio FY2025 del informe ASML");
+  assert.ok(Math.abs((point.roe ?? 0) - 0.4223) < 0.0001);
+  assert.ok(Math.abs((point.grossMargin ?? 0) - (16931400000 / 32667300000)) < 1e-10);
+  assert.ok(Math.abs((point.leverage ?? 0) - (31391800000 / 24185000000)) < 1e-10);
+  assert.ok(Math.abs((point.revGrowth ?? 0) - 0.1558) < 0.0001);
+  assert.equal(point.filed, "2026-02-25");
+  assert.equal(point.publicationEstimated, false);
+  console.log("ASML_ESEF_REFERENCE", JSON.stringify({
+    source: fixture.metadata.source, periodEnd: point.periodEnd, filed: point.filed,
+    roe: point.roe, grossMargin: point.grossMargin, leverage: point.leverage, revGrowth: point.revGrowth,
+  }));
+});
 
 const runFmpLiveIntegration = Boolean(process.env.FMP_API_KEY?.trim());
 test("integración real FMP: estados financieros de un emisor europeo", {
