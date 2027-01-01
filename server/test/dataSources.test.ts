@@ -371,6 +371,10 @@ test("ASML ESEF original 2025: descarga .xbri desde el registro oficial AFM y va
   const points = await loadAfmEsefReportPackage(detailUrl, lei, "2026-02-25");
   const fy = points.find((point) => point.periodEnd === "2025-12-31");
   assert.ok(fy, "ASML: el .xbri original no contiene FY2025");
+  console.log("ASML_ESEF_AFМ_FACTS_DEBUG", JSON.stringify({
+    filed: fy.filed, periodEnd: fy.periodEnd, roe: fy.roe,
+    grossMargin: fy.grossMargin, leverage: fy.leverage, revGrowth: fy.revGrowth,
+  }));
   assert.equal(fy.source, "AFM original ESEF .xbri");
   assert.equal(fy.filed, "2026-02-25");
   assert.equal(fy.publicationEstimated, false);
