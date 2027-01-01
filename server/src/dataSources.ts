@@ -822,12 +822,66 @@ async function loadLocalEsefFundamentals(lei: string): Promise<FundamentalRecord
     .sort((a, b) => a.filed.localeCompare(b.filed));
 }
 
-/** ESEF primario: informes locales y después índice público JSON:API de filings.xbrl.org. */
-export async function loadEsefFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+function normalizeLegalName(value: string): string {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** Acepta únicamente un LEI único cuyo nombre legal coincide exactamente. */
+export function parseGleifLeiSearch(input: unknown, companyName: string): string | null {
+  if (!input || typeof input !== "object" || !("data" in input) || !Array.isArray((input as { data?: unknown }).data))
+    throw new Error("GLEIF API: respuesta JSON:API inválida");
+  const target = normalizeLegalName(companyName);
+  const matches = ((input as { data: { id?: string; attributes?: Record<string, unknown> }[] }).data)
+    .filter((record) => {
+      const entity = record.attributes?.entity as Record<string, unknown> | undefined;
+      const legalName = entity?.legalName as Record<string, unknown> | undefined;
+      const registration = record.attributes?.registration as Record<string, unknown> | undefined;
+      return normalizeLegalName(String(legalName?.name ?? "")) === target
+        && entity?.status === "ACTIVE"
+        && registration?.status === "ISSUED"
+        && /^[A-Z0-9]{20}$/.test(record.id ?? "");
+    });
+  return matches.length === 1 ? matches[0]?.id ?? null : null;
+}
+
+async function resolveLeiForTicker(ticker: string, companyName?: string): Promise<string> {
   const mapPath = resolve(process.cwd(), "data", "esef", "lei-map.json");
   const mapping = JSON.parse(await readFile(mapPath, "utf8")) as Record<string, string>;
-  const lei = mapping[ticker.toUpperCase()];
-  if (!lei || !/^[A-Z0-9]{20}$/.test(lei)) throw new Error("No hay LEI válido para " + ticker + " en data/esef/lei-map.json");
+  const mapped = mapping[ticker.toUpperCase()];
+  if (mapped && /^[A-Z0-9]{20}$/.test(mapped)) return mapped;
+  if (!companyName?.trim()) throw new Error("No hay LEI en lei-map.json y falta la razón social para consultar GLEIF: " + ticker);
+
+  const cachePath = resolve(process.cwd(), "data", "cache", "lei-map-cache.json");
+  const normalizedName = normalizeLegalName(companyName);
+  try {
+    const cache = JSON.parse(await readFile(cachePath, "utf8")) as Record<string, { lei?: string; normalizedName?: string }>;
+    const entry = cache[ticker.toUpperCase()];
+    if (entry?.normalizedName === normalizedName && entry.lei && /^[A-Z0-9]{20}$/.test(entry.lei)) return entry.lei;
+  } catch { /* caché todavía no creada */ }
+
+  const url = new URL("https://api.gleif.org/api/v1/lei-records");
+  url.searchParams.set("filter[entity.legalName]", companyName);
+  url.searchParams.set("page[size]", "10");
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(30000),
+    headers: { accept: "application/vnd.api+json" },
+  });
+  if (!response.ok) throw new Error("GLEIF API HTTP " + response.status + " al resolver " + ticker);
+  const lei = parseGleifLeiSearch(await response.json(), companyName);
+  if (!lei) throw new Error("GLEIF no devolvió un LEI único, activo y exacto para " + companyName + " (" + ticker + ")");
+  const cache = await readFile(cachePath, "utf8").then((value) => JSON.parse(value) as Record<string, unknown>)
+    .catch(() => ({} as Record<string, unknown>));
+  cache[ticker.toUpperCase()] = { lei, normalizedName, legalName: companyName, verifiedAt: new Date().toISOString(), source: "GLEIF API" };
+  await mkdir(dirname(cachePath), { recursive: true });
+  const temp = cachePath + "." + process.pid + ".tmp";
+  await writeFile(temp, JSON.stringify(cache, null, 2), "utf8");
+  await rename(temp, cachePath);
+  return lei;
+}
+
+/** ESEF primario: informes locales y después índice público JSON:API de filings.xbrl.org. */
+export async function loadEsefFundamentals(ticker: string, companyName?: string): Promise<FundamentalRecord[]> {
+  const lei = await resolveLeiForTicker(ticker, companyName);
   try {
     const local = await loadLocalEsefFundamentals(lei);
     if (local.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null)) return local;
@@ -997,9 +1051,9 @@ export async function loadEodhdFundamentals(ticker: string): Promise<Fundamental
   return result;
 }
 
-export async function loadNonUsFundamentals(ticker: string): Promise<FundamentalRecord[]> {
+export async function loadNonUsFundamentals(ticker: string, companyName?: string): Promise<FundamentalRecord[]> {
   const providers = [
-    { name: "ESEF/XBRL", load: () => loadEsefFundamentals(ticker) },
+    { name: "ESEF/XBRL", load: () => loadEsefFundamentals(ticker, companyName) },
     ...(process.env.FMP_API_KEY?.trim() ? [{ name: "Financial Modeling Prep", load: () => loadFmpFundamentals(ticker) }] : []),
     ...(process.env.EODHD_API_KEY?.trim() ? [{ name: "EODHD (último fallback)", load: () => loadEodhdFundamentals(ticker) }] : []),
   ];
