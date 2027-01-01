@@ -809,8 +809,8 @@ export async function loadAfmEsefReportPackage(
   });
   if (!detailResponse.ok) throw new Error("AFM detail HTTP " + detailResponse.status);
   const html = await detailResponse.text();
-  const anchors = [...html.matchAll(/<a\\b([^>]*?)href=["']([^"']*downloadregisterfile\\.aspx[^"']*)["']([^>]*)>([\\s\\S]*?)<\\/a>/gi)];
-  const selected = anchors.find((match) => /asml-2025-12-31-1-en-a2510-03564\\.xbri/i.test(
+  const anchors = [...html.matchAll(/<a\b([^>]*?)href=["']([^"']*downloadregisterfile\.aspx[^"']*)["']([^>]*)>([\s\S]*?)<\/a>/gi)];
+  const selected = anchors.find((match) => /asml-2025-12-31-1-en-a2510-03564\.xbri/i.test(
     (match[4] ?? "").replace(/<[^>]+>/g, "") + " " + (match[2] ?? "")));
   if (!selected) throw new Error("AFM detail no expone el archivo original .xbri esperado");
   const href = (selected[2] ?? "").replace(/&amp;/g, "&");
@@ -835,12 +835,12 @@ export async function loadAfmEsefReportPackage(
       + ", bytes=" + bytes.length + ", magic=" + bytes.subarray(0, 16).toString("hex") + ")");
   const entries = zipEntries(bytes);
   const reports = [...entries.entries()].filter(([name, content]) =>
-    /\\.(?:xhtml|html)$/i.test(name) && /<(?:[A-Za-z0-9_-]+:)?nonfraction\\b/i.test(content.toString("utf8")));
+    /\.(?:xhtml|html)$/i.test(name) && /<(?:[A-Za-z0-9_-]+:)?nonfraction\b/i.test(content.toString("utf8")));
   if (!reports.length) throw new Error("AFM original .xbri no contiene XHTML Inline XBRL");
   const points: FundamentalRecord[] = [];
   for (const [name, content] of reports) {
     const xml = content.toString("utf8");
-    const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\\b[^>]*>([^<]+)<\\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
+    const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
       .map((match) => (match[1] ?? "").trim().toUpperCase());
     if (!identifiers.includes(lei.toUpperCase()))
       throw new Error("AFM .xbri " + name + ": LEI no coincide con " + lei);
