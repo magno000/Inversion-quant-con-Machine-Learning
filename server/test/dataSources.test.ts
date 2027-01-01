@@ -17,6 +17,7 @@ import {
   loadEsefFundamentals,
   loadEsefReportPackage,
   loadEsefReportDocument,
+  loadAfmEsefReportPackage,
   loadFmpFundamentals,
   parseXbrlJsonFundamentals,
   parseGleifLeiSearch,
@@ -362,22 +363,22 @@ test("integración real ESEF: descarga informe ASML desde índice documentado y 
 });
 
 const runEsefAsmlOriginalLiveIntegration = process.env.RUN_ESEF_ASML_ORIGINAL_LIVE_INTEGRATION === "1";
-test("ASML ESEF original 2025: descarga XHTML del filing y valida ratios IFRS", {
+test("ASML ESEF original 2025: descarga .xbri desde el registro oficial AFM y valida ratios IFRS", {
   skip: !runEsefAsmlOriginalLiveIntegration,
 }, async () => {
   const lei = "724500Y6DUVHQD6OXN27";
-  const url = "https://filings.xbrl.org/724500Y6DUVHQD6OXN27/2025-12-31/ESEF/NL/0/asml-2025-12-31-1-en/reports/asml-2025-12-31-1-en.xhtml";
-  const points = await loadEsefReportDocument(url, lei, "2026-03-04");
+  const detailUrl = "https://www.afm.nl/en/sector/registers/meldingenregisters/financiele-verslaggeving/details?id=A2510-03564";
+  const points = await loadAfmEsefReportPackage(detailUrl, lei, "2026-02-25");
   const fy = points.find((point) => point.periodEnd === "2025-12-31");
-  assert.ok(fy, "ASML: el XHTML original no contiene FY2025");
-  assert.equal(fy.source, "ESEF original XHTML (filings.xbrl.org)");
-  assert.equal(fy.filed, "2026-03-04");
+  assert.ok(fy, "ASML: el .xbri original no contiene FY2025");
+  assert.equal(fy.source, "AFM original ESEF .xbri");
+  assert.equal(fy.filed, "2026-02-25");
   assert.equal(fy.publicationEstimated, false);
   assert.ok(Math.abs((fy.roe ?? 0) - 0.4223) < 0.0003, "ASML ESEF IFRS ROE no coincide");
   assert.ok(Math.abs((fy.grossMargin ?? 0) - (16931400000 / 32667300000)) < 0.00001, "ASML ESEF IFRS margen bruto no coincide");
   assert.ok(Math.abs((fy.leverage ?? 0) - (31391800000 / 24185000000)) < 0.0001, "ASML ESEF IFRS apalancamiento no coincide");
   assert.ok(Math.abs((fy.revGrowth ?? 0) - 0.1558) < 0.0003, "ASML ESEF IFRS crecimiento de ingresos no coincide");
-  console.log("ASML_ESEF_ORIGINAL_XHTML_LIVE", JSON.stringify({
+  console.log("ASML_ESEF_ORIGINAL_AFМ_LIVE", JSON.stringify({
     source: fy.source, lei, filed: fy.filed, periodEnd: fy.periodEnd,
     roe: fy.roe, grossMargin: fy.grossMargin, leverage: fy.leverage, revGrowth: fy.revGrowth,
   }));

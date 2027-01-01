@@ -790,6 +790,69 @@ export async function loadEsefReportDocument(
   return points;
 }
 
+/**
+ * Descarga el archivo .xbri original desde el registro oficial AFM.
+ * Resuelve primero la ficha del registro para obtener el enlace efímero real,
+ * conserva cookies y Referer, y valida ZIP, XHTML iXBRL y LEI.
+ */
+export async function loadAfmEsefReportPackage(
+  detailUrl: string, lei: string, publishedAt: string | null = null,
+): Promise<FundamentalRecord[]> {
+  const detail = new URL(detailUrl);
+  if (detail.protocol !== "https:" || detail.hostname !== "www.afm.nl"
+      || !detail.pathname.endsWith("/details") || detail.searchParams.get("id") !== "A2510-03564")
+    throw new Error("AFM detail URL no corresponde al filing ASML autorizado");
+  const userAgent = "Mozilla/5.0 (compatible; InversionQuant/1.0; +https://github.com/magno000/Inversion-quant-con-Machine-Learning)";
+  const detailResponse = await fetch(detail, {
+    signal: AbortSignal.timeout(30000),
+    headers: { accept: "text/html", "user-agent": userAgent },
+  });
+  if (!detailResponse.ok) throw new Error("AFM detail HTTP " + detailResponse.status);
+  const html = await detailResponse.text();
+  const anchors = [...html.matchAll(/<a\\b([^>]*?)href=["']([^"']*downloadregisterfile\\.aspx[^"']*)["']([^>]*)>([\\s\\S]*?)<\\/a>/gi)];
+  const selected = anchors.find((match) => /asml-2025-12-31-1-en-a2510-03564\\.xbri/i.test(
+    (match[4] ?? "").replace(/<[^>]+>/g, "") + " " + (match[2] ?? "")));
+  if (!selected) throw new Error("AFM detail no expone el archivo original .xbri esperado");
+  const href = (selected[2] ?? "").replace(/&amp;/g, "&");
+  const packageUrl = new URL(href, detail);
+  if (packageUrl.protocol !== "https:" || packageUrl.hostname !== "www.afm.nl"
+      || packageUrl.pathname !== "/downloadregisterfile.aspx"
+      || packageUrl.searchParams.get("type") !== "financiele-verslaggeving")
+    throw new Error("AFM devolvió una URL de descarga no válida");
+  const cookies = detailResponse.headers.get("set-cookie");
+  const headers: Record<string, string> = {
+    accept: "application/zip, application/octet-stream, */*",
+    "user-agent": userAgent,
+    referer: detail.href,
+  };
+  if (cookies) headers.cookie = cookies.split(/, (?=[^;]+=)/).map((part) => part.split(";")[0]).join("; ");
+  const response = await fetch(packageUrl, { signal: AbortSignal.timeout(90000), headers });
+  if (!response.ok) throw new Error("AFM original .xbri HTTP " + response.status);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > 100 * 1024 * 1024) throw new Error("AFM original .xbri supera 100 MB");
+  if (bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50)
+    throw new Error("AFM original .xbri no es ZIP (content-type=" + (response.headers.get("content-type") ?? "unknown")
+      + ", bytes=" + bytes.length + ", magic=" + bytes.subarray(0, 16).toString("hex") + ")");
+  const entries = zipEntries(bytes);
+  const reports = [...entries.entries()].filter(([name, content]) =>
+    /\\.(?:xhtml|html)$/i.test(name) && /<(?:[A-Za-z0-9_-]+:)?nonfraction\\b/i.test(content.toString("utf8")));
+  if (!reports.length) throw new Error("AFM original .xbri no contiene XHTML Inline XBRL");
+  const points: FundamentalRecord[] = [];
+  for (const [name, content] of reports) {
+    const xml = content.toString("utf8");
+    const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\\b[^>]*>([^<]+)<\\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
+      .map((match) => (match[1] ?? "").trim().toUpperCase());
+    if (!identifiers.includes(lei.toUpperCase()))
+      throw new Error("AFM .xbri " + name + ": LEI no coincide con " + lei);
+    points.push(...parseInlineXbrlFundamentals(xml, publishedAt, "AFM original ESEF .xbri", lei));
+  }
+  const unique = [...new Map(points.map((point) => [point.periodEnd + ":" + point.filed, point])).values()]
+    .sort((a, b) => a.periodEnd!.localeCompare(b.periodEnd!));
+  if (!unique.length || !unique.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null))
+    throw new Error("AFM original .xbri no produjo ratios consolidados para LEI " + lei);
+  return unique;
+}
+
 type XbrlJsonFact = {
   value?: string | number;
   dimensions?: Record<string, string>;
