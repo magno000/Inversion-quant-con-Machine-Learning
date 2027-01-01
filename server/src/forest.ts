@@ -20,7 +20,7 @@ export const FEATURE_LABELS = [
   "Caída máxima 12m", "Distancia MA6", "Distancia MA12", "Beta vs SPY 24m",
   "Correlación SPY 24m", "Retorno relativo 6m", "Retorno relativo 12m",
   "Asimetría 12m", "Peor mes 12m", "Meses positivos 12m",
-  "ROE (SEC)", "Margen bruto (SEC)", "Apalancamiento (SEC)", "Crecimiento ingresos (SEC)",
+  "ROE (fundamentales point-in-time)", "Margen bruto (fundamentales point-in-time)", "Apalancamiento (fundamentales point-in-time)", "Crecimiento ingresos (fundamentales point-in-time)",
 ];
 const D = FEATURE_LABELS.length;
 const mean = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
@@ -296,6 +296,26 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
   }));
   if (stocks.length < 100)
     throw new Error(`Universo con precios insuficiente (${stocks.length}); carga lotes de precios primero`);
+  const indexLabels = ["S&P 500", "Russell 3000", "Nasdaq 100", "EuroStoxx 50",
+    "STOXX Europe 600", "Ibex 35", "Emergentes"];
+  const coverageByIndex: Record<string, { total: number; withPrices: number; coveragePct: number }> = {};
+  for (const label of indexLabels) {
+    const members = rows.filter((row) => {
+      try { return (JSON.parse(row.indicesJson) as string[]).includes(label); } catch { return false; }
+    });
+    const withPrices = members.filter((row) => row.priceStatus === "ok").length;
+    coverageByIndex[label] = { total: members.length, withPrices,
+      coveragePct: members.length ? round(withPrices / members.length * 100, 1) : 0 };
+  }
+  const totalCoveragePct = rows.length ? stocks.length / rows.length * 100 : 0;
+  const minTotalCoveragePct = Number(process.env.FOREST_MIN_TOTAL_COVERAGE_PCT ?? 50);
+  const minIndexCoveragePct = Number(process.env.FOREST_MIN_INDEX_COVERAGE_PCT ?? 20);
+  const weakIndices = Object.entries(coverageByIndex)
+    .filter(([, value]) => value.total > 0 && value.coveragePct < minIndexCoveragePct);
+  if (totalCoveragePct < minTotalCoveragePct || weakIndices.length) {
+    const detail = weakIndices.map(([name, value]) => `${name} ${value.coveragePct}% (${value.withPrices}/${value.total})`).join("; ");
+    throw new Error(`Cobertura de precios insuficiente para entrenar sin sesgo de mercado. Total ${round(totalCoveragePct,1)}% (mínimo ${minTotalCoveragePct}%); cobertura mínima por índice ${minIndexCoveragePct}%. ${detail}`);
+  }
   const [spyPrices, iefPrices] = await Promise.all([
     fetchMonthlyAsset("SPY"), fetchMonthlyAsset("IEF"),
   ]);
@@ -401,6 +421,7 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
       total: rows.length, withPrices: stocks.length,
       eligibleCurrent: currentCandidates.length,
       withFundamentals: stocks.filter((s) => s.fundamentals.length).length,
+      totalCoveragePct: round(totalCoveragePct, 1), coverageByIndex,
     },
     ranking,
     quality: {
@@ -426,7 +447,7 @@ export async function runForest(ctx: Ctx, p: ForestParams) {
     hyper: lastForest.hyper,
     limitations: [
       "Composición actual de los índices: sesgo de supervivencia en el backtest.",
-      "Ratios financieros solo EE. UU. vía SEC EDGAR point-in-time; fuera de EE. UU. van ausentes (bin propio).",
+      "Los ratios fundamentales proceden de fuentes point-in-time con trazabilidad por emisor (ESEF/OAM, SEC EDGAR u otros proveedores configurados); la cobertura no es universal y los emisores sin hechos utilizables permanecen ausentes.",
       "Retornos en divisa local de cotización, sin conversión a euros.",
       "Reconstrucción: el vídeo no especifica el universo exacto del fondo.",
     ],

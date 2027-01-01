@@ -168,11 +168,12 @@ export type UniverseStatus = {
       provider?: string; cutoffDate?: string | null; publicationDate?: string | null; delayDays?: number | null; delayBasis?: "publication" | "cutoff" | "unknown"; cacheUsed?: boolean; cacheAgeDays?: number | null; cacheSavedAt?: string | null; fallbackError?: string | null }> } | null;
   total: number; withPrices: number; withFundamentals: number;
   fundamentalsBySymbol?: { symbol: string; source: string; publicationEstimated: boolean; estimatedAvailableFrom: string | null }[];
-  byIndex: Record<string, { total: number; withPrices: number }>;
+  byIndex: Record<string, { total: number; withPrices: number; withFundamentals: number }>;
+  retrySummary?: { prices: { symbol: string; attempts: number; nextRetryAt: string; lastError: string }[]; fundamentals: { symbol: string; attempts: number; nextRetryAt: string; lastError: string }[] };
 };
 export type ForestResult = {
   computedAt: string;
-  universe: { total: number; withPrices: number; eligibleCurrent: number; withFundamentals: number };
+  universe: { total: number; withPrices: number; eligibleCurrent: number; withFundamentals: number; totalCoveragePct?: number; coverageByIndex?: Record<string, { total: number; withPrices: number; coveragePct: number }> };
   ranking: { symbol: string; name: string; indices: string[]; sector: string;
     currency: string | null; probPct: number }[];
   quality: { oosSamples: number; accuracyPct: number; auc: number | null;

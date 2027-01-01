@@ -181,7 +181,7 @@ export function Gradient() {
       <p className="text-sm text-[var(--dim)]">
         Universo: S&amp;P 500, Russell 3000, Nasdaq 100, EuroStoxx 50,
         STOXX Europe 600, Ibex 35 y emergentes, deduplicado. Carga por lotes reanudable:
-        constituyentes, precios mensuales y ratios point-in-time: SEC EDGAR para EE. UU. y ESEF/XBRL o EODHD opcional fuera de EE. UU.
+        constituyentes, precios mensuales y ratios point-in-time: SEC EDGAR en EE. UU. y ESEF/XBRL desde OAM/AFM o SEC para emisores extranjeros. Si las API gratuitas no bastan, se descargan y analizan paquetes oficiales XHTML/iXBRL; FMP/EODHD solo se usan si la cuenta tiene acceso.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
         <button type="button" className={btn} disabled={busy} onClick={() => refreshUniverse.mutate()}>
@@ -207,12 +207,22 @@ export function Gradient() {
           {String(refreshUniverse.error ?? loadPrices.error ?? loadFund.error ?? runForest.error)}
         </p>
       )}
-      {loadFund.data?.progress && (
+      {loadPrices.data?.progress && (
         <p className="mt-2 text-xs text-[var(--dim)]">
+          Precios del lote: {String(loadPrices.data.progress.ok ?? 0)} correctos · Yahoo {String(loadPrices.data.progress.yahooOk ?? 0)} · Stooq CSV {String(loadPrices.data.progress.stooqOk ?? 0)} · fallidos {String(loadPrices.data.progress.failed ?? 0)} · aplazados por backoff {String(loadPrices.data.progress.deferred ?? 0)}.
+          {loadPrices.data.progress.nextRetryAt ? " Próximo reintento: " + String(loadPrices.data.progress.nextRetryAt) : ""}
+        </p>
+      )}
+      {loadFund.data?.progress && (
+        <div className="mt-2 text-xs text-[var(--dim)]">
           Fuentes de fundamentales en el último lote: {JSON.stringify(loadFund.data.progress.sources ?? {})}.
           Datos sin fecha exacta de publicación: {String(loadFund.data.progress.estimatedPublicationDates ?? 0)}.
-          En esos casos se aplica un retardo conservador anti-look-ahead.
-        </p>
+          Reintentos aplazados: {String(loadFund.data.progress.deferred ?? 0)}.
+          En fechas estimadas se aplica un retardo conservador anti-look-ahead.
+          {Array.isArray(loadFund.data.progress.errors) && loadFund.data.progress.errors.length > 0
+            ? <p className="mt-1 text-[var(--coral)]">Primeros errores: {(loadFund.data.progress.errors as {symbol:string;error:string}[]).slice(0,5).map((e) => e.symbol + ": " + e.error).join(" · ")}</p>
+            : null}
+        </div>
       )}
       {u && (
         <div className={`mt-4 ${card}`}>
@@ -220,12 +230,16 @@ export function Gradient() {
             Universo deduplicado: <b>{u.total}</b> acciones · con precios mensuales:{" "}
             <b>{u.withPrices}</b> · con fundamentales: <b>{u.withFundamentals}</b>
           </p>
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            Reintentos persistidos: {u.retrySummary?.prices.length ?? 0} precios y {u.retrySummary?.fundamentals.length ?? 0} fundamentales aplazados por backoff.
+            Los errores se conservan con fecha del siguiente intento.
+          </p>
           <div className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
             {Object.entries(u.byIndex).map(([label, v]) => {
               const coverage = u.meta?.coverage?.[label];
               return (
                 <div key={label} className="border-t border-[var(--border)] pt-2">
-                  <p><b>{label}</b>: {v.withPrices}/{v.total} con precios · proveedor: {coverage?.provider ?? coverage?.source ?? "—"}</p>
+                  <p><b>{label}</b>: {v.withPrices}/{v.total} precios ({v.total ? fmtPct(v.withPrices / v.total * 100) : "—"}) · {v.withFundamentals}/{v.total} fundamentales · fuente de constituyentes: {coverage?.provider ?? coverage?.source ?? "—"}</p>
                   <p className="text-xs text-[var(--dim)]">
                     Fecha de corte: {coverage?.cutoffDate ?? "no informada"} · publicación: {coverage?.publicationDate ?? "no informada"} · retardo: {coverage?.delayDays == null ? "no calculable" : coverage.delayDays + " días (" + (coverage.delayBasis === "publication" ? "desde publicación" : coverage.delayBasis === "cutoff" ? "desde corte" : "origen desconocido") + ")"}
                   </p>
@@ -242,7 +256,7 @@ export function Gradient() {
             })}
           </div>
           <p className="mt-3 text-xs text-[var(--dim)]">
-            Desviación consciente frente a prompt.md: Emergentes usa como fuente primaria el workbook de holdings EEM de BlackRock/iShares. Es un documento descargable del proveedor, pero el endpoint que actualmente lo entrega no está documentado como API pública; no se presenta como tal ni como fuente plenamente conforme al requisito literal. Alternativa: archivo local CSV/XLSX en data/index-constituents/emerging-markets. La fecha del workbook es fecha de corte, no de publicación. La caché persistente se usa solo ante fallo o cobertura insuficiente y se identifica arriba con antigüedad y error. Para fundamentales ESEF/XBRL se utiliza la fecha de publicación declarada en el metadato local; si falta, se aplica el retardo conservador configurado. EODHD solo se consulta cuando EODHD_API_KEY está configurada.
+            Precios: Yahoo Finance es la fuente primaria; ante fallo se consulta la descarga CSV pública de Stooq con conversión explícita de sufijos por mercado (L→UK, DE→Alemania, PA→Francia, MC→España, etc.). No se fuerza un ticker europeo a la bolsa estadounidense. Los fallos se conservan con backoff exponencial persistente (15 minutos hasta 7 días) y se muestran como pendientes; no se reintentan en cada lote. Stooq puede no disponer de todos los símbolos ni de todo el histórico. Para emergentes, el universo procede del workbook público de holdings EEM/iShares y mantiene la limitación de composición actual/sesgo de supervivencia. En fundamentales, el orden es ESEF/OAM, SEC para emisores extranjeros con filing SEC y proveedores opcionales solo si están contratados. Los informes oficiales se descargan y se parsean como XHTML/iXBRL; no se fabrican ratios si faltan hechos. Los errores y siguientes reintentos quedan persistidos.
           </p>
           <div className="mt-2 border-t border-[var(--border)] pt-2 text-xs">
             <p>Empresas con fundamentales: <b>{u.fundamentalsBySymbol?.length ?? u.withFundamentals}</b> · con fecha de publicación estimada: <b>{estimatedFundamentals.length}</b>.</p>

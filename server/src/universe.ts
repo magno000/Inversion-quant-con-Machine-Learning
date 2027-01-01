@@ -5,6 +5,7 @@
 // y SEC EDGAR (ratios EE. UU. point-in-time por fecha de presentación).
 // La composición es la actual: el backtest tiene sesgo de supervivencia.
 import { eq } from "drizzle-orm";
+import { parseStooqMonthlyCsv, retryDelayMs, retryIsDue, stooqSymbolCandidates } from "./marketData.js";
 import * as schema from "./schema.js";
 import type { Ctx } from "./runtime.js";
 import { buildProviderMetadata, isUsIndexMembership, loadLocalConstituents, loadNonUsFundamentals, loadSecNportConstituents, minimumConstituentCount, parseIsharesCutoffDate, secRequestHeaders, withFallback, withPersistentConstituentCache, type FundamentalRecord } from "./dataSources.js";
@@ -328,59 +329,82 @@ async function fetchYahooMonthly(symbol: string) {
   return { prices, currency: r?.meta?.currency ?? null };
 }
 async function fetchStooqMonthly(symbol: string) {
-  const base = symbol.replace(/\..*$/, "").toLowerCase();
-  const res = await fetch(`https://stooq.com/q/d/l/?s=${base}.us&i=m`,
-    { headers: UA_BROWSER });
-  if (!res.ok) throw new Error(`Stooq HTTP ${res.status}`);
-  const text = await res.text();
-  if (!text.startsWith("Date")) throw new Error("Stooq sin CSV");
-  const prices: Record<string, number> = {};
-  for (const line of text.trim().split("\n").slice(1)) {
-    const p = line.split(",");
-    const close = Number(p[4]);
-    if (p[0] && isFinite(close) && close > 0) prices[p[0].slice(0, 7)] = close;
+  const candidates = stooqSymbolCandidates(symbol);
+  if (!candidates.length) throw new Error(`Stooq: mercado no soportado para ${symbol}`);
+  const errors: string[] = [];
+  for (const candidate of candidates) {
+    try {
+      // Descarga CSV público del histórico mensual; no se fuerza .us para valores extranjeros.
+      const url = `https://stooq.com/q/d/l/?s=${encodeURIComponent(candidate)}&i=m`;
+      const res = await fetchRetry(url, { headers: { ...UA_BROWSER, accept: "text/csv,text/plain,*/*" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { prices: parseStooqMonthlyCsv(await res.text()), currency: null };
+    } catch (error) {
+      errors.push(candidate + ": " + (error instanceof Error ? error.message : String(error)));
+    }
   }
-  if (Object.keys(prices).length < 24) throw new Error("Stooq histórico insuficiente");
-  return { prices, currency: "USD" };
+  throw new Error("Stooq sin histórico válido: " + errors.join(" | "));
 }
+type RetryEntry = { attempts: number; nextRetryAt: string; lastError: string; lastAttemptAt: string };
+type RetryMap = Record<string, RetryEntry>;
 export async function loadPriceBatch(ctx: Ctx, batchSize: number) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
-  const staleBefore = Date.now() - 7 * 24 * 3600 * 1000;
-  const pending = rows.filter((r) =>
-    r.priceStatus !== "ok" || r.updatedAt.getTime() < staleBefore)
-    .slice(0, batchSize);
-  let ok = 0, failed = 0;
+  const now = Date.now();
+  const staleBefore = now - 7 * 24 * 3600 * 1000;
+  const retryState = await getStore<RetryMap>(ctx, "price-retry-v1") ?? {};
+  const due = rows.filter((r) => {
+    if (r.priceStatus === "ok" && r.updatedAt.getTime() >= staleBefore) return false;
+    return retryIsDue(retryState[r.symbol]?.nextRetryAt, now);
+  });
+  const pending = due.slice(0, batchSize);
+  let ok = 0, failed = 0, yahooOk = 0, stooqOk = 0;
   let idx = 0;
-  const workers = Array.from({ length: Math.min(8, pending.length) }, async () => {
+  const workers = Array.from({ length: Math.min(4, pending.length) }, async () => {
     while (idx < pending.length) {
       const row = pending[idx++]; if (!row) continue;
       try {
         let data: { prices: Record<string, number>; currency: string | null };
+        let provider = "Yahoo Finance";
         try { data = await fetchYahooMonthly(row.symbol); }
-        catch (e) {
-          if (row.symbol.includes(".")) throw e;
-          data = await fetchStooqMonthly(row.symbol);
+        catch (yahooError) {
+          try { data = await fetchStooqMonthly(row.symbol); provider = "Stooq CSV"; }
+          catch (stooqError) {
+            throw new Error("Yahoo: " + (yahooError instanceof Error ? yahooError.message : String(yahooError))
+              + " | Stooq: " + (stooqError instanceof Error ? stooqError.message : String(stooqError)));
+          }
         }
         await db.update(schema.stockData).set({
           pricesJson: JSON.stringify(data.prices), currency: data.currency,
           priceStatus: "ok", priceError: null, updatedAt: new Date(),
         }).where(eq(schema.stockData.symbol, row.symbol));
+        delete retryState[row.symbol];
+        if (provider === "Yahoo Finance") yahooOk++; else stooqOk++;
         ok++;
       } catch (e) {
         failed++;
+        const previous = retryState[row.symbol]?.attempts ?? 0;
+        const attempts = previous + 1;
+        const message = e instanceof Error ? e.message : String(e);
+        retryState[row.symbol] = {
+          attempts, lastAttemptAt: new Date().toISOString(), lastError: message,
+          nextRetryAt: new Date(Date.now() + retryDelayMs(attempts)).toISOString(),
+        };
         await db.update(schema.stockData).set({
-          priceStatus: "error",
-          priceError: e instanceof Error ? e.message : String(e),
-          updatedAt: new Date(),
+          priceStatus: "error", priceError: message,
         }).where(eq(schema.stockData.symbol, row.symbol));
       }
+      await new Promise((resolve) => setTimeout(resolve, 120));
     }
   });
   await Promise.all(workers);
+  await setStore(ctx, "price-retry-v1", retryState);
   const after = await db.select().from(schema.stockData);
+  const deferred = after.filter((r) => r.priceStatus !== "ok"
+    && !retryIsDue(retryState[r.symbol]?.nextRetryAt, Date.now())).length;
   return {
-    attempted: pending.length, ok, failed,
+    attempted: pending.length, ok, failed, yahooOk, stooqOk, deferred,
+    nextRetryAt: Object.values(retryState).map((v) => v.nextRetryAt).sort()[0] ?? null,
     total: after.length,
     withPrices: after.filter((r) => r.priceStatus === "ok").length,
     pending: after.filter((r) => r.priceStatus !== "ok").length,
@@ -451,14 +475,24 @@ async function fetchFundamentals(cik: number): Promise<FundamentalPoint[]> {
 export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
-  const pending = rows.filter((row) => row.fundamentalsJson === "null" || row.fundamentalsJson === "[]").slice(0, batchSize);
-  if (!pending.length) return { attempted: 0, ok: 0, failed: 0,
+  const now = Date.now();
+  const retryState = await getStore<RetryMap>(ctx, "fundamental-retry-v1") ?? {};
+  const pending = rows.filter((row) => {
+    const missing = row.fundamentalsJson === "null" || row.fundamentalsJson === "[]";
+    return missing && retryIsDue(retryState[row.symbol]?.nextRetryAt, now);
+  }).slice(0, batchSize);
+  if (!pending.length) return {
+    attempted: 0, ok: 0, failed: 0, deferred: rows.filter((row) =>
+      (row.fundamentalsJson === "null" || row.fundamentalsJson === "[]")
+      && !retryIsDue(retryState[row.symbol]?.nextRetryAt, now)).length,
     withFundamentals: rows.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
-    total: rows.length, sources: {}, estimatedPublicationDates: 0 };
+    total: rows.length, sources: {}, estimatedPublicationDates: 0, errors: [],
+  };
   const usPending = pending.some((row) => isUsIndexMembership(row.indicesJson));
   const ciks = usPending ? await cikMap() : new Map<string, number>();
   let ok = 0, failed = 0, estimatedPublicationDates = 0;
   const sources: Record<string, number> = {};
+  const errors: { symbol: string; error: string; nextRetryAt: string }[] = [];
   for (const row of pending) {
     try {
       let points: FundamentalPoint[];
@@ -470,25 +504,36 @@ export async function loadFundamentalsBatch(ctx: Ctx, batchSize: number) {
         points = await fetchFundamentals(cik);
         points = points.map((point) => ({ ...point, source: "SEC Company Facts", publicationEstimated: false }));
       }
+      const usable = points.filter((point) => point.roe != null || point.grossMargin != null
+        || point.leverage != null || point.revGrowth != null);
+      if (!usable.length) throw new Error("El proveedor no devolvió ratios fundamentales utilizables");
       await db.update(schema.stockData).set({
-        fundamentalsJson: JSON.stringify(points), updatedAt: new Date(),
+        fundamentalsJson: JSON.stringify(usable), updatedAt: new Date(),
       }).where(eq(schema.stockData.symbol, row.symbol));
+      delete retryState[row.symbol];
       ok++;
-      for (const point of points) {
+      for (const point of usable) {
         const source = point.source ?? "SEC Company Facts";
         sources[source] = (sources[source] ?? 0) + 1;
         if (point.publicationEstimated) estimatedPublicationDates++;
       }
-    } catch {
-      // Mantener pendiente el símbolo: un proveedor temporalmente caído o
-      // una clave añadida después deben poder reintentarse en el siguiente lote.
+    } catch (e) {
       failed++;
+      const message = e instanceof Error ? e.message : String(e);
+      const attempts = (retryState[row.symbol]?.attempts ?? 0) + 1;
+      const nextRetryAt = new Date(Date.now() + retryDelayMs(attempts)).toISOString();
+      retryState[row.symbol] = { attempts, lastAttemptAt: new Date().toISOString(),
+        lastError: message, nextRetryAt };
+      errors.push({ symbol: row.symbol, error: message, nextRetryAt });
     }
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 250));
   }
+  await setStore(ctx, "fundamental-retry-v1", retryState);
   const after = await db.select().from(schema.stockData);
+  const deferred = after.filter((row) => (row.fundamentalsJson === "null" || row.fundamentalsJson === "[]")
+    && !retryIsDue(retryState[row.symbol]?.nextRetryAt, Date.now())).length;
   return {
-    attempted: pending.length, ok, failed, total: after.length, sources, estimatedPublicationDates,
+    attempted: pending.length, ok, failed, deferred, total: after.length, sources, errors, estimatedPublicationDates,
     withFundamentals: after.filter((row) => row.fundamentalsJson !== "null" && row.fundamentalsJson !== "[]").length,
   };
 }
@@ -496,19 +541,29 @@ export async function universeStatus(ctx: Ctx) {
   const db = ctx.db();
   const rows = await db.select().from(schema.stockData);
   const meta = await getStore<Record<string, unknown>>(ctx, "universe");
-  const byIndex: Record<string, { total: number; withPrices: number }> = {};
-  for (const label of INDEX_LABELS) byIndex[label] = { total: 0, withPrices: 0 };
+  const byIndex: Record<string, { total: number; withPrices: number; withFundamentals: number }> = {};
+  for (const label of INDEX_LABELS) byIndex[label] = { total: 0, withPrices: 0, withFundamentals: 0 };
   for (const r of rows) {
     let indices: string[] = [];
     try { indices = JSON.parse(r.indicesJson) as string[]; } catch { indices = []; }
     for (const ix of indices) {
       if (!INDEX_LABELS.includes(ix as (typeof INDEX_LABELS)[number])) continue;
-      const entry = byIndex[ix] ?? { total: 0, withPrices: 0 };
+      const entry = byIndex[ix] ?? { total: 0, withPrices: 0, withFundamentals: 0 };
       entry.total++;
       if (r.priceStatus === "ok") entry.withPrices++;
+      try {
+        const points = JSON.parse(r.fundamentalsJson) as FundamentalRecord[] | null;
+        if (Array.isArray(points) && points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null)) entry.withFundamentals++;
+      } catch { /* el dato corrupto no suma cobertura */ }
       byIndex[ix] = entry;
     }
   }
+  const priceRetries = await getStore<RetryMap>(ctx, "price-retry-v1") ?? {};
+  const fundamentalRetries = await getStore<RetryMap>(ctx, "fundamental-retry-v1") ?? {};
+  const retrySummary = {
+    prices: Object.entries(priceRetries).map(([symbol, value]) => ({ symbol, ...value })),
+    fundamentals: Object.entries(fundamentalRetries).map(([symbol, value]) => ({ symbol, ...value })),
+  };
   const fundamentalsBySymbol = rows.flatMap((row) => {
     try {
       const points = JSON.parse(row.fundamentalsJson) as FundamentalRecord[] | null;
@@ -532,5 +587,6 @@ export async function universeStatus(ctx: Ctx) {
     withFundamentals: fundamentalsBySymbol.length,
     fundamentalsBySymbol,
     byIndex,
+    retrySummary,
   };
 }

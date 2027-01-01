@@ -830,7 +830,7 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
     },
   }),
   loadStockPrices: defineAction({
-    description: "Carga un lote reanudable de precios mensuales (Yahoo/Stooq) del universo.",
+    description: "Carga precios mensuales con Yahoo Finance y descarga CSV pública de Stooq para mercados compatibles; aplica backoff persistente y no consulta tickers extranjeros como .us.",
     request: z.object({ batchSize: z.number().int().min(10).max(1000).default(250) }),
     response: z.object({ progress: z.unknown() }),
     async handler(ctx, args) {
@@ -840,7 +840,7 @@ Busca: fugas de información (look-ahead, point-in-time, sesgo de supervivencia)
     },
   }),
   loadStockFundamentals: defineAction({
-    description: "Carga un lote reanudable de ratios SEC EDGAR point-in-time (EE. UU.).",
+    description: "Carga fundamentales point-in-time: ESEF/XBRL y paquetes oficiales XHTML/iXBRL fuera de EE. UU.; SEC EDGAR para emisores estadounidenses y fallback internacional configurado. Registra errores y reintentos persistentes.",
     request: z.object({ batchSize: z.number().int().min(10).max(500).default(100) }),
     response: z.object({ progress: z.unknown() }),
     async handler(ctx, args) {
