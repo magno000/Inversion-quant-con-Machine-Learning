@@ -361,28 +361,46 @@ test("integración real ESEF: descarga informe ASML desde índice documentado y 
 });
 
 const runEsefPackageLiveIntegration = process.env.RUN_ESEF_PACKAGE_LIVE_INTEGRATION === "1";
-test("ESEF original: ASML Países Bajos y CRH Irlanda, descarga ZIP y extrae ratios desde iXBRL", {
+test("ESEF original: descarga paquetes oficiales y extrae ratios desde iXBRL", {
   skip: !runEsefPackageLiveIntegration,
 }, async () => {
   const cases = [
     {
-      country: "NL", issuer: "ASML", lei: "724500Y6DUVHQD6OXN27",
-      url: "https://www.investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
-      publishedAt: "2026-02-25",
-    },
-    {
       country: "NO", issuer: "DOF Group", lei: "213800GIV9N2A714T434",
-      url: "https://mb.cision.com/Main/22689/4331547/4025620.zip",
+      urls: ["https://mb.cision.com/Main/22689/4331547/4025620.zip"],
       publishedAt: "2026-04-08",
     },
     {
       country: "IE", issuer: "CRH", lei: "549300MIDJNNTH068E74",
-      url: "https://www.crh.com/wp-content/uploads/2025/09/549300midjnnth068e74-2022-12-31.zip",
+      urls: ["https://www.crh.com/wp-content/uploads/2025/09/549300midjnnth068e74-2022-12-31.zip"],
       publishedAt: null,
     },
+    {
+      country: "NL", issuer: "ASML", lei: "724500Y6DUVHQD6OXN27",
+      urls: [
+        "https://www.afm.nl/downloadregisterfile.aspx?enc=W3+45r%2FEgSt+MtL1GWvLPE2Leqbp4xQg3ljkJhP4gElolUDJqF3I7FQeIjKtO175g4Ya2KHQjZ8euvIcHZsTslLKR9RpKISKvkIi%2FO+L4SizbfMZt2UTZXwo0vQAqXA3pMl2c9wGefET1WTUh9b7ZFvFjrJE2rMG6SDX4UEnHRNlCBRomBU8ucPTmAQrJ2+Iyi8DZ7WrC+eLQaBp7NYY9tNcW2MG0Ez4V448jHIxF0TtjY0703MSUGnQLV+DKZL8mV2z+DNMigbiAMSytmbVTdSYPm4FoUs8xfFWpdRrBFv4HadEZnoyK84VXWpvj091CuEQ%2FCNVRqx4YSYNANfAFFDlTTItDUgo%2FTE4hE9ehCbgHwEYeqL3BkwAYabbSpo+&type=financiele-verslaggeving",
+        "https://www.investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
+      ],
+      publishedAt: "2026-02-25",
+    },
   ];
+  const failures: string[] = [];
   for (const item of cases) {
-    const points = await loadEsefReportPackage(item.url, item.lei, item.publishedAt);
+    let points: Awaited<ReturnType<typeof loadEsefReportPackage>> | null = null;
+    const errors: string[] = [];
+    for (const url of item.urls) {
+      try {
+        points = await loadEsefReportPackage(url, item.lei, item.publishedAt);
+        break;
+      } catch (error) {
+        errors.push((error instanceof Error ? error.message : String(error)) + " [" + new URL(url).hostname + "]");
+      }
+    }
+    if (!points) {
+      failures.push(item.issuer + ": " + errors.join(" | "));
+      console.error("ESEF_PACKAGE_LIVE_FAILED", JSON.stringify({ issuer: item.issuer, country: item.country, errors }));
+      continue;
+    }
     assert.ok(points.length > 0, item.issuer + ": paquete ESEF sin periodos extraídos");
     assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null),
       item.issuer + ": no se extrajeron ratios desde el XHTML original");
@@ -401,6 +419,7 @@ test("ESEF original: ASML Países Bajos y CRH Irlanda, descarga ZIP y extrae rat
         ({ periodEnd, filed, publicationEstimated, roe, grossMargin, leverage, revGrowth })),
     }));
   }
+  assert.deepEqual(failures, [], "Fallaron descargas o extracciones ESEF originales: " + failures.join("; "));
 });
 
 const runDoubleUniverseIntegration = process.env.RUN_UNIVERSE_DOUBLE_INTEGRATION === "1";
