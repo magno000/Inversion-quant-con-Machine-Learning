@@ -696,12 +696,17 @@ export function parseXbrlJsonFundamentals(
     if (entity !== expectedLei) continue;
     const period = dims.period ?? "";
     const pieces = period.split("/");
-    const end = xbrlDate(pieces.at(-1));
-    if (!end) continue;
+    const rawEnd = xbrlDate(pieces.at(-1));
+    if (!rawEnd) continue;
     const duration = pieces.length === 2;
     const startDate = duration ? xbrlDate(pieces[0]) : null;
+    // En xBRL-JSON el extremo final de una duración es exclusivo;
+    // el period_end del índice y los instantes de balance son inclusivos.
+    const end = duration
+      ? new Date(Date.parse(rawEnd + "T00:00:00Z") - 86400000).toISOString().slice(0, 10)
+      : rawEnd;
     const days = startDate
-      ? Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(startDate + "T00:00:00Z")) / 86400000)
+      ? Math.round((Date.parse(rawEnd + "T00:00:00Z") - Date.parse(startDate + "T00:00:00Z")) / 86400000)
       : 0;
     // Solo duraciones anuales para PyG y hechos instantáneos para balance.
     if (duration && (days < 300 || days > 400)) continue;
