@@ -760,41 +760,6 @@ export async function loadEsefReportPackage(
 }
 
 /**
- * Descarga el XHTML Inline XBRL original de un filing ESEF.
- * Se usa cuando el OAM publica un .xbri no transportable desde CI pero el
- * mismo documento original está disponible en el repositorio de filings.
- */
-export async function loadEsefReportDocument(
-  documentUrl: string, lei: string, publishedAt: string | null = null,
-): Promise<FundamentalRecord[]> {
-  const url = new URL(documentUrl);
-  if (url.protocol !== "https:" || url.hostname !== "filings.xbrl.org" || url.username || url.password)
-    throw new Error("ESEF document URL: se exige HTTPS en filings.xbrl.org");
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(90000),
-    headers: {
-      accept: "application/xhtml+xml, text/html;q=0.9, */*;q=0.8",
-      "user-agent": "Mozilla/5.0 (compatible; InversionQuant/1.0; +https://github.com/magno000/Inversion-quant-con-Machine-Learning)",
-    },
-  });
-  if (!response.ok) throw new Error("ESEF original XHTML HTTP " + response.status);
-  const declaredLength = Number(response.headers.get("content-length") ?? 0);
-  if (declaredLength > 100 * 1024 * 1024) throw new Error("ESEF original XHTML supera el límite de 100 MB");
-  const xml = await response.text();
-  if (Buffer.byteLength(xml, "utf8") > 100 * 1024 * 1024) throw new Error("ESEF original XHTML supera el límite de 100 MB");
-  if (!/<(?:[A-Za-z0-9_-]+:)?nonfraction\b/i.test(xml))
-    throw new Error("ESEF original XHTML no contiene hechos Inline XBRL");
-  const identifiers = [...xml.matchAll(/<(?:[A-Za-z0-9_-]+:)?identifier\b[^>]*>([^<]+)<\/(?:[A-Za-z0-9_-]+:)?identifier>/gi)]
-    .map((match) => (match[1] ?? "").trim().toUpperCase());
-  if (!identifiers.includes(lei.toUpperCase()))
-    throw new Error("ESEF original XHTML: LEI del informe no coincide con " + lei);
-  const points = parseInlineXbrlFundamentals(xml, publishedAt, "ESEF original XHTML (filings.xbrl.org)", lei);
-  if (!points.length || !points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null))
-    throw new Error("ESEF original XHTML no produjo ratios consolidados para LEI " + lei);
-  return points;
-}
-
-/**
  * Descarga el archivo .xbri original desde el registro oficial AFM.
  * Resuelve primero la ficha del registro para obtener el enlace efímero real,
  * conserva cookies y Referer, y valida ZIP, XHTML iXBRL y LEI.

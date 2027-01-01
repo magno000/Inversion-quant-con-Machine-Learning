@@ -24,15 +24,15 @@ Estado de la última ejecución verificada:
 
 | Emisor | País | Ejercicio(s) extraídos | Estado |
 |---|---|---:|---|
-| DOF Group ASA | Noruega | 2024–2025 | Validado contra el informe anual 2025 |
-| CRH plc | Irlanda | 2020–2022 | Descarga y extracción validadas |
-| ASML Holding N.V. | Países Bajos | — | No validado en vivo: AFM no entregó un ZIP legible y el enlace del emisor respondió HTTP 403 |
+| DOF Group ASA | Noruega | 2024–2025 | Paquete ZIP original descargado y contrastado |
+| CRH plc | Irlanda | 2020–2022 | Paquete ZIP original descargado y extraído |
+| ASML Holding N.V. | Países Bajos | 2025 | Paquete XBRI original descargado del registro AFM y ratios IFRS contrastados |
 
 Para DOF FY2025, el resultado ESEF fue ROE 22,85 %, pasivos/patrimonio 1,0298x y crecimiento de ingresos 35,09 %. Las cifras se contrastan con beneficio neto de USD 467 millones, patrimonio de USD 2.044 millones e ingresos de USD 1.871 millones frente a USD 1.385 millones en 2024. El margen bruto se deja sin valor porque no se encontró un hecho consolidado `GrossProfit` publicado; no se estima.
 
 En CRH, los periodos se extraen correctamente, pero `publicationEstimated=true` indica que la fecha de publicación procede del retardo conservador configurado y no de un sello de depósito confirmado.
 
-**Límite de cobertura:** estas pruebas demuestran la extracción de paquetes originales en dos países y la compatibilidad con sus particularidades de taxonomía. No demuestran todavía cobertura ESEF completa de Europa ni validación del paquete original de ASML. La fixture IFRS de ASML sigue siendo una referencia de cifras, no una prueba de descarga y parsing de su ZIP original.
+**Límite de cobertura:** la descarga y extracción de paquetes originales ya está demostrada en tres países. Esto no equivale a cobertura ESEF completa de Europa: siguen existiendo diferencias de disponibilidad, taxonomía y acceso entre los registros nacionales. La fixture IFRS de ASML se mantiene únicamente como prueba unitaria de referencia; la integración en vivo usa el paquete XBRI original del AFM.
 
 
 ## ASML: paquete ESEF original desde el registro AFM

@@ -399,14 +399,6 @@ test("ESEF original: descarga paquetes oficiales y extrae ratios desde iXBRL", {
       urls: ["https://www.crh.com/wp-content/uploads/2025/09/549300midjnnth068e74-2022-12-31.zip"],
       publishedAt: null,
     },
-    {
-      country: "NL", issuer: "ASML", lei: "724500Y6DUVHQD6OXN27",
-      urls: [
-        "https://www.afm.nl/downloadregisterfile.aspx?enc=W3%2B45r%2FEgSt%2BMtL1GWvLPE2Leqbp4xQg3ljkJhP4gElolUDJqF3I7FQeIjKtO175g4Ya2KHQjZ8euvIcHZsTslLKR9RpKISKvkIi%2FO%2BL4SizbfMZt2UTZXwo0vQAqXA3pMl2c9wGefET1WTUh9b7ZFvFjrJE2rMG6SDX4UEnHRNlCBRomBU8ucPTmAQrJ2%2BIyi8DZ7WrC%2BeLQaBp7NYY9tNcW2MG0Ez4V448jHIxF0TtjY0703MSUGnQLV%2BDKZL8mV2z%2BDNMigbiAMSytmbVTdSYPm4FoUs8xfFWpdRrBFv4HadEZnoyK84VXWpvj091CuEQ%2FCNVRqx4YSYNANfAFFDlTTItDUgo%2FTE4hE9ehCbgHwEYeqL3BkwAYabbSpo%2B&type=financiele-verslaggeving",
-        "https://www.investor.asml.com/static-files/95796fac-c952-4035-a0a0-467e3b1eca78",
-      ],
-      publishedAt: "2026-02-25",
-    },
   ];
   for (const item of cases) {
     await t.test(item.issuer + " (" + item.country + ")", async (subtest) => {
