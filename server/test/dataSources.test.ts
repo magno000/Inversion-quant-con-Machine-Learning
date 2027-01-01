@@ -15,6 +15,7 @@ import {
   loadEsefFundamentals,
   loadFmpFundamentals,
   parseXbrlJsonFundamentals,
+  parseGleifLeiSearch,
   nportXmlDocumentUrl,
   nportFilingMatchesSeries,
   parseInlineXbrl,
@@ -191,6 +192,25 @@ test("EODHD Fundamentals v1.1 acepta el JSON documentado simulado sin clave real
   }
 });
 
+
+
+test("GLEIF resuelve LEI solo con razón social exacta y registro activo emitido", () => {
+  const lei = "724500Y6DUVHQD6OXN27";
+  const record = {
+    id: lei,
+    attributes: {
+      entity: { legalName: { name: "ASML Holding N.V." }, status: "ACTIVE" },
+      registration: { status: "ISSUED" },
+    },
+  };
+  assert.equal(parseGleifLeiSearch({ data: [record] }, "ASML Holding N.V."), lei);
+  assert.equal(parseGleifLeiSearch({ data: [record] }, "ASML Holding"), null);
+  assert.equal(parseGleifLeiSearch({ data: [{ ...record, attributes: {
+    entity: { legalName: { name: "ASML Holding N.V." }, status: "ACTIVE" },
+    registration: { status: "LAPSED" },
+  } }] }, "ASML Holding N.V."), null);
+  assert.equal(parseGleifLeiSearch({ data: [record, record] }, "ASML Holding N.V."), null);
+});
 
 test("parser xBRL-JSON realista calcula ratios consolidados anuales y excluye dimensiones", () => {
   const lei = "724500Y6DUVHQD6OXN27";
