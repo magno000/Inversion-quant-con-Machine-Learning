@@ -2,7 +2,9 @@
 
 `lei-map.json` es un mapa público de ejemplo ticker → LEI. Los LEI incluidos tienen enlaces a su registro individual en GLEIF y corresponden a emisores que aparecen entre los componentes del EURO STOXX 50.
 
-Los informes ESEF y los metadatos `*.meta.json` se descargan manualmente desde el OAM nacional competente y se guardan bajo el directorio del LEI. No se incluyen aquí: son documentos descargados y su distribución depende de las condiciones del OAM.
+La aplicación busca primero informes locales bajo el directorio del LEI y después consulta la API JSON:API pública y documentada de [filings.xbrl.org](https://filings.xbrl.org/docs/api), que indexa informes procedentes de OAM nacionales y publica artefactos xBRL-JSON. El índice no es un registro oficial y declara huecos de cobertura (entre ellos Alemania e Irlanda); cuando no existe informe, el sistema continúa con FMP si se ha configurado un plan con cobertura internacional.
+
+Los informes ESEF locales y los metadatos `*.meta.json` pueden descargarse desde el OAM nacional competente y guardarse bajo el directorio del LEI. No se incluyen aquí: son documentos descargados y su distribución depende de las condiciones del OAM.
 
 Formato de metadatos por informe:
 
@@ -10,4 +12,6 @@ Formato de metadatos por informe:
 { "publishedAt": "YYYY-MM-DD" }
 ```
 
-La fecha debe ser la fecha de publicación efectiva declarada por el OAM, no la fecha de cierre del ejercicio. Consulta el procedimiento completo en la sección **Fundamentales point-in-time fuera de EE. UU.** del README raíz.
+La fecha debe ser la fecha de publicación efectiva declarada por el OAM, no la fecha de cierre del ejercicio. En la consulta automática se usa el campo `published` del índice cuando está disponible; si falta, se aplica un retardo conservador de 180 días y el dato queda marcado como estimado.
+
+El parser xBRL-JSON conserva hechos consolidados sin dimensiones de segmento, normaliza el extremo final exclusivo de los periodos de duración y empareja PyG con balance por fecha de cierre. Calcula ROE, margen bruto, apalancamiento y crecimiento de ingresos cuando están presentes los conceptos necesarios. Consulta el procedimiento completo en la sección **Fundamentales point-in-time fuera de EE. UU.** del README raíz.
