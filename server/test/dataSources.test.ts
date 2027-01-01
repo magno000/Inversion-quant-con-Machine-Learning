@@ -253,6 +253,20 @@ test("FMP fallback usa estados anuales y no confunde filingDate internacional co
   }
 });
 
+
+const runFmpLiveIntegration = Boolean(process.env.FMP_API_KEY?.trim());
+test("integración real FMP: estados financieros de un emisor europeo", {
+  skip: !runFmpLiveIntegration,
+}, async () => {
+  const ticker = process.env.FMP_TEST_TICKER?.trim() || "ASML";
+  const points = await loadFmpFundamentals(ticker);
+  assert.ok(points.length > 0, "FMP no devolvió estados anuales para " + ticker);
+  assert.ok(points.some((point) => point.roe != null || point.grossMargin != null || point.leverage != null),
+    "FMP no devolvió ratios calculables para " + ticker);
+  assert.ok(points.every((point) => point.source === "Financial Modeling Prep"));
+  console.log("FMP_LIVE", JSON.stringify({ ticker, points }));
+});
+
 const runEsefLiveIntegration = process.env.RUN_ESEF_LIVE_INTEGRATION === "1";
 test("integración real ESEF: descarga informe ASML desde índice documentado y extrae ratios", {
   skip: !runEsefLiveIntegration,
