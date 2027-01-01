@@ -1009,6 +1009,7 @@ export async function loadNonUsFundamentals(ticker: string): Promise<Fundamental
       const points = await provider.load();
       const usable = points.filter((point) => point.roe != null || point.grossMargin != null || point.leverage != null || point.revGrowth != null);
       if (usable.length) return filterPointInTime(usable, new Date().toISOString().slice(0, 10));
+      errors.push(provider.name + ": respuesta sin ratios utilizables");
     } catch (error) {
       errors.push(provider.name + ": " + (error instanceof Error ? error.message : String(error)));
     }
