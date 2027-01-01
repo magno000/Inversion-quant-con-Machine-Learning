@@ -844,7 +844,7 @@ export function parseGleifLeiSearch(input: unknown, companyName: string): string
   return matches.length === 1 ? matches[0]?.id ?? null : null;
 }
 
-async function resolveLeiForTicker(ticker: string, companyName?: string): Promise<string> {
+export async function resolveLeiForTicker(ticker: string, companyName?: string): Promise<string> {
   const mapPath = resolve(process.cwd(), "data", "esef", "lei-map.json");
   const mapping = JSON.parse(await readFile(mapPath, "utf8")) as Record<string, string>;
   const mapped = mapping[ticker.toUpperCase()];
