@@ -838,7 +838,9 @@ export async function loadEsefFundamentals(ticker: string): Promise<FundamentalR
   indexUrl.searchParams.set("sort", "-period_end");
   indexUrl.searchParams.set("page[size]", "10");
   indexUrl.searchParams.set("include", "entity");
-  const userAgent = process.env.ESEF_USER_AGENT?.trim() || "InversionQuant/1.0 (public ESEF fundamentals research)";
+  const userAgent = process.env.ESEF_USER_AGENT?.trim()
+    || process.env.SEC_USER_AGENT?.trim()
+    || "InversionQuant/1.0 (public ESEF fundamentals research)";
   const indexResponse = await fetch(indexUrl, {
     signal: AbortSignal.timeout(30000),
     headers: { accept: "application/vnd.api+json", "user-agent": userAgent },
