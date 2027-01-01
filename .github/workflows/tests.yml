@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# Cada push cancela la ejecución anterior de la misma rama para evitar
+# descargas SEC/ESEF concurrentes y límites de tasa del proveedor.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
