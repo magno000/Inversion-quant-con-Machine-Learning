@@ -563,6 +563,10 @@ async function secNport(index: string): Promise<{ stocks: ConstituentRecord[]; c
       await writeFile(cachePath, JSON.stringify(result), "utf8");
       return result;
     }
+    // Si la SEC devuelve 403 en cualquier recurso de la tanda, repetir la
+    // misma consulta sobre cientos de filings no puede recuperar el acceso.
+    // Se abandona el proveedor rápidamente y el nivel superior activa su caché.
+    if (sec403) break;
     if (offset + batchSize < maxCandidates) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
