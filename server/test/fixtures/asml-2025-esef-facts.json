@@ -6,7 +6,8 @@
     "publishedAt": "2026-02-25",
     "currency": "EUR",
     "source": "https://ourbrand.asml.com/m/6ea363f69344ebd4/original/asml-2025-annual-report-based-on-ifrs.pdf",
-    "sourceNote": "Valores consolidados IFRS transcritos del informe anual 2025 publicado por ASML y del registro AFM. Fixture de referencia de hechos; no es una copia del artefacto xBRL-JSON original."
+    "sourceNote": "Valores consolidados IFRS transcritos del informe anual 2025 publicado por ASML. La fecha de depósito se contrasta con el registro oficial AFM. Fixture de referencia de hechos; no es una copia del artefacto xBRL-JSON original.",
+    "filingRecordUrl": "https://www.afm.nl/en/sector/registers/meldingenregisters/financiele-verslaggeving/details?id=A2510-03564"
   },
   "report": {
     "facts": {
